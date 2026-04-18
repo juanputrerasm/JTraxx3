@@ -1,6 +1,6 @@
-# JTraxx3
+# JTraxx
 
-`JTraxx3` is the planned Java 17 Maven rewrite of the original Traxx editor for
+`JTraxx` is the planned Java 17 Maven rewrite of the original Traxx editor for
 Monster Truck Madness 1 and 2.
 
 This project starts from a migration analysis of the legacy Visual C++ codebase
@@ -10,7 +10,7 @@ replacement with:
 - no native libraries
 - no MFC or Win32 dependencies
 - no pointer-driven design
-- all Java code under `com.guitarbill.jtraxx3.*`
+- all Java code under `com.mtm2.jtraxx.*`
 
 ## Current Scope
 
@@ -28,7 +28,7 @@ documentation:
 - `docs/file-classification.md`
 - `docs/target-architecture.md`
 - `docs/rendering-baseline.md`
-- `src/main/java/com/guitarbill/jtraxx3/...`
+- `src/main/java/com/mtm2/jtraxx/...`
 
 ## Migration Principle
 

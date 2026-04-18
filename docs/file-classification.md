@@ -27,7 +27,7 @@ Examples:
 
 Action:
 
-- port concepts and workflows into `com.guitarbill.jtraxx3.editor`
+- port concepts and workflows into `com.mtm2.jtraxx.editor`
 - separate input handling from rendering
 
 ## C. Domain Model And File Formats

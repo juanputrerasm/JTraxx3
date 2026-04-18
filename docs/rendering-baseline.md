@@ -1,6 +1,6 @@
 # Rendering Baseline
 
-`JTraxx3` adopts a pure Java software renderer as its baseline.
+`JTraxx` adopts a pure Java software renderer as its baseline.
 
 ## Why Software Rendering
 
@@ -28,7 +28,7 @@ The old rendering behavior is described by:
 - the `TraxxView*.cpp` call sites
 
 The binary `.lib` files in `..\\Lib` are reference artifacts only. They are not
-usable runtime dependencies for `JTraxx3`.
+usable runtime dependencies for `JTraxx`.
 
 ## Required Java Capabilities
 

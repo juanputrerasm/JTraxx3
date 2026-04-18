@@ -103,7 +103,7 @@ only as behavioral references.
 
 ## Migration Rule
 
-The first implementation work in `JTraxx3` should preserve the seam boundaries:
+The first implementation work in `JTraxx` should preserve the seam boundaries:
 
 - Java UI replaces the native shell
 - Java editor code replaces document/view orchestration
