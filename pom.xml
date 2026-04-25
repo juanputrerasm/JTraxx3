@@ -5,13 +5,15 @@
 
   <groupId>com.mtm2</groupId>
   <artifactId>jtraxx</artifactId>
-  <version>0.5.0</version>
+  <version>0.5.5</version>
   <name>JTraxx</name>
   <description>MTM2 map editor</description>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <main.class>com.mtm2.jtraxx.app.JTraxxApplication</main.class>
+    <native.maven.plugin.version>0.11.5</native.maven.plugin.version>
   </properties>
 
   <build>
@@ -25,7 +27,63 @@
             <release>${maven.compiler.release}</release>
           </configuration>
         </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.4.2</version>
+        </plugin>
       </plugins>
     </pluginManagement>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>${main.class}</mainClass>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
   </build>
+
+  <!-- Build with Liberica NIK (or GraalVM): set JAVA_HOME to the NIK install, then: mvn -Pnative -DskipTests package -->
+ <profiles>
+  <profile>
+    <id>native</id>
+    <build>
+      <plugins>
+        <plugin>
+          <groupId>org.graalvm.buildtools</groupId>
+          <artifactId>native-maven-plugin</artifactId>
+          <version>${native.maven.plugin.version}</version>
+          <extensions>true</extensions>
+
+          <executions>
+            <execution>
+              <id>build-native</id>
+              <phase>package</phase>
+              <goals>
+                <goal>compile-no-fork</goal>
+              </goals>
+            </execution>
+          </executions>
+
+          <configuration>
+            <mainClass>${main.class}</mainClass>
+            <imageName>jtraxx</imageName>
+            <buildArgs>
+              <buildArg>-H:IncludeResources=jtraxx_icon2\.png</buildArg>
+              <buildArg>-H:+ReportExceptionStackTraces</buildArg>
+              <buildArg>--no-fallback</buildArg>
+            </buildArgs>
+          </configuration>
+
+        </plugin>
+      </plugins>
+    </build>
+  </profile>
+</profiles>
 </project>

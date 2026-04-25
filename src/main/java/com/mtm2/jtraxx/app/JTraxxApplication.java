@@ -186,7 +186,12 @@ public final class JTraxxApplication {
                             true,
                             true,
                             true,
-                            -1)
+                            ViewportDefinition.WaterRenderStyle.TEXTURED_TINT,
+                            true,
+                            -1,
+                            ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB,
+                            true,
+                            1.0f)
                     : ViewportDefinition.fullTrack(options.renderWidth(), options.renderHeight());
         }
 

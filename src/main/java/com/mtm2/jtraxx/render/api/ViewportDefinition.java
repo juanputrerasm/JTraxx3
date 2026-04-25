@@ -19,8 +19,10 @@ public record ViewportDefinition(
         boolean showObjects,
         boolean showGroundBoxes,
         boolean showModelGrid,
+        boolean showGroundBoxGrid,
         boolean showSelectionText,
         boolean showWater,
+        WaterRenderStyle waterRenderStyle,
         boolean showBackdrop,
         int selectedBoxIndex,
         int cameraWorldX,
@@ -30,7 +32,10 @@ public record ViewportDefinition(
         float pitchDegrees,
         float fovDegrees,
         int farClipWorld,
-        int terrainMeshStep) {
+        int terrainMeshStep,
+        TerrainGridExtentMode terrainGridExtentMode,
+        boolean showColliderBoxes,
+        float displayGamma) {
 
     public static final int TRACK_WORLD_SIZE = 256 * 64;
     public static final int GRID_CELL_SIZE = 64;
@@ -55,6 +60,8 @@ public record ViewportDefinition(
                 true,
                 true,
                 true,
+                WaterRenderStyle.TEXTURED_TINT,
+                true,
                 -1,
                 TRACK_WORLD_SIZE / 2,
                 TRACK_WORLD_SIZE / 2,
@@ -63,7 +70,10 @@ public record ViewportDefinition(
                 -25.0f,
                 60.0f,
                 TRACK_WORLD_SIZE,
-                1);
+                1,
+                TerrainGridExtentMode.SQUARE_WORLD_AABB,
+                true,
+                1.0f);
     }
 
     public static ViewportDefinition fullTrack(int width, int height) {
@@ -94,7 +104,12 @@ public record ViewportDefinition(
                 true,
                 true,
                 true,
-                -1);
+                WaterRenderStyle.TEXTURED_TINT,
+                true,
+                -1,
+                TerrainGridExtentMode.SQUARE_WORLD_AABB,
+                true,
+                1.0f);
     }
 
     public static ViewportDefinition focusedOnGridSpan(
@@ -111,10 +126,15 @@ public record ViewportDefinition(
             boolean showObjects,
             boolean showGroundBoxes,
             boolean showModelGrid,
+            boolean showGroundBoxGrid,
             boolean showSelectionText,
             boolean showWater,
+            WaterRenderStyle waterRenderStyle,
             boolean showBackdrop,
-            int selectedBoxIndex) {
+            int selectedBoxIndex,
+            TerrainGridExtentMode terrainGridExtentMode,
+            boolean showColliderBoxes,
+            float displayGamma) {
         int visibleWorldWidth = Math.max(GRID_CELL_SIZE, visibleGridSpan * GRID_CELL_SIZE);
         int visibleWorldHeight = Math.max(
                 GRID_CELL_SIZE,
@@ -135,8 +155,10 @@ public record ViewportDefinition(
                 showObjects,
                 showGroundBoxes,
                 showModelGrid,
+                showGroundBoxGrid,
                 showSelectionText,
                 showWater,
+                waterRenderStyle,
                 showBackdrop,
                 selectedBoxIndex,
                 centerWorldX,
@@ -146,7 +168,10 @@ public record ViewportDefinition(
                 -25.0f,
                 60.0f,
                 TRACK_WORLD_SIZE,
-                1);
+                1,
+                terrainGridExtentMode,
+                showColliderBoxes,
+                displayGamma);
     }
 
     public static ViewportDefinition perspective(
@@ -182,8 +207,13 @@ public record ViewportDefinition(
                 true,
                 true,
                 true,
+                WaterRenderStyle.TEXTURED_TINT,
+                true,
                 -1,
-                terrainMeshStep);
+                terrainMeshStep,
+                TerrainGridExtentMode.SQUARE_WORLD_AABB,
+                true,
+                1.0f);
     }
 
     public static ViewportDefinition perspective(
@@ -204,11 +234,16 @@ public record ViewportDefinition(
             boolean showObjects,
             boolean showGroundBoxes,
             boolean showModelGrid,
+            boolean showGroundBoxGrid,
             boolean showSelectionText,
             boolean showWater,
+            WaterRenderStyle waterRenderStyle,
             boolean showBackdrop,
             int selectedBoxIndex,
-            int terrainMeshStep) {
+            int terrainMeshStep,
+            TerrainGridExtentMode terrainGridExtentMode,
+            boolean showColliderBoxes,
+            float displayGamma) {
         return new ViewportDefinition(
                 width,
                 height,
@@ -225,8 +260,10 @@ public record ViewportDefinition(
                 showObjects,
                 showGroundBoxes,
                 showModelGrid,
+                showGroundBoxGrid,
                 showSelectionText,
                 showWater,
+                waterRenderStyle,
                 showBackdrop,
                 selectedBoxIndex,
                 cameraWorldX,
@@ -236,7 +273,10 @@ public record ViewportDefinition(
                 pitchDegrees,
                 fovDegrees,
                 farClipWorld,
-                terrainMeshStep);
+                terrainMeshStep,
+                terrainGridExtentMode,
+                showColliderBoxes,
+                displayGamma);
     }
 
     public enum ProjectionMode {
@@ -257,5 +297,25 @@ public record ViewportDefinition(
         COURSE,
         OBJECTS,
         GROUND_BOXES
+    }
+
+    /**
+     * How far out terrain is iterated in perspective relative to the camera (see {@link #farClipWorld()}).
+     */
+    public enum TerrainGridExtentMode {
+        /** Axis-aligned square in world X/Y (same footprint as JTraxx before this option; Traxx-style box). */
+        SQUARE_WORLD_AABB,
+        /** Euclidean radius in world X/Y from the camera; corners of the square are culled. */
+        CIRCULAR_XY_RADIUS
+    }
+
+    /**
+     * How underwater terrain is drawn when {@link #showWater()} is true.
+     */
+    public enum WaterRenderStyle {
+        /** Blend a translucent tint over terrain and textures (JTraxx default). */
+        TEXTURED_TINT,
+        /** Horizontal water plane with a bright blue grid (classic Traxx-style); perspective only. */
+        FLAT_BLUE_GRID
     }
 }

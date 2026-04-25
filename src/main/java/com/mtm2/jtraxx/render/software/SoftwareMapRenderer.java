@@ -21,7 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * First-pass software renderer that now supports both top-down preview mode and
+ * First-pass software renderer that supports both top-down preview mode and
  * a navigable perspective wireframe viewport.
  */
 public final class SoftwareMapRenderer implements MapRenderer {
@@ -41,6 +41,10 @@ public final class SoftwareMapRenderer implements MapRenderer {
     private static final int TRUCK_OUTLINE = 0xFFFF3030;
     private static final int TRUCK_TEXT = 0xFF000000;
     private static final int WATER_TINT = 0xFF2C6DFF;
+    /** Flat-water grid line color (alpha blended over terrain at cell edges only; map / top-down). */
+    private static final int FLAT_WATER_GRID_LINE = 0xFF4A8FD0;
+    /** Bright horizontal water-plane grid (classic Traxx perspective). */
+    private static final int FLAT_WATER_PLANE_GRID = 0xFF00CCFF;
     private static final int SKY_TOP = 0xFF24384D;
     private static final int SKY_BOTTOM = 0xFF62708A;
     private static final int TERRAIN_FILL_FALLBACK = 0xFF555555;
@@ -95,6 +99,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
     private int topDownTerrainCacheH = -1;
     private ViewportDefinition.TerrainDisplayMode topDownTerrainCacheMode;
     private boolean topDownTerrainCacheShowWater;
+    private ViewportDefinition.WaterRenderStyle topDownTerrainCacheWaterStyle;
+    private float topDownTerrainCacheGamma = 1.0f;
 
     private TrackDocument textureArgbDocument;
     private int textureArgbPaletteFingerprint;
@@ -114,7 +120,30 @@ public final class SoftwareMapRenderer implements MapRenderer {
             renderTopDown(document, viewport, palette, pixels, width, height);
         }
 
+        applyDisplayGamma(pixels, viewport.displayGamma());
         return new RenderFrame(width, height, pixels);
+    }
+
+    private static void applyDisplayGamma(int[] pixels, float gamma) {
+        if (gamma <= 0.01f || Math.abs(gamma - 1.0f) < 0.001f) {
+            return;
+        }
+        double invGamma = 1.0 / gamma;
+        for (int i = 0; i < pixels.length; i++) {
+            int p = pixels[i];
+            int a = (p >>> 24) & 0xFF;
+            int r = (p >> 16) & 0xFF;
+            int g = (p >> 8) & 0xFF;
+            int b = p & 0xFF;
+            r = clamp255((int) Math.round(255.0 * Math.pow(r / 255.0, invGamma)));
+            g = clamp255((int) Math.round(255.0 * Math.pow(g / 255.0, invGamma)));
+            b = clamp255((int) Math.round(255.0 * Math.pow(b / 255.0, invGamma)));
+            pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    private static int clamp255(int v) {
+        return Math.min(255, Math.max(0, v));
     }
 
     private void renderTopDown(
@@ -143,6 +172,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
             topDownTerrainCacheH = height;
             topDownTerrainCacheMode = viewport.terrainDisplayMode();
             topDownTerrainCacheShowWater = viewport.showWater();
+            topDownTerrainCacheWaterStyle = viewport.waterRenderStyle();
+            topDownTerrainCacheGamma = viewport.displayGamma();
         }
         if (showTerrainGrid(viewport)) {
             drawGridTopDown(pixels, width, height, projection);
@@ -153,7 +184,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             drawTrucksTopDown(document.getTrucks(), pixels, width, height, projection);
         }
         if (viewport.showGroundBoxes()) {
-            drawGroundBoxesTopDown(document.getGroundBoxes(), pixels, width, height, projection);
+            drawGroundBoxesTopDown(document.getGroundBoxes(), viewport, pixels, width, height, projection);
         }
     }
 
@@ -176,6 +207,11 @@ public final class SoftwareMapRenderer implements MapRenderer {
             fillBackdropPerspective(document, pixels, width, height, camera, modelTextureColors, modelTexturesByName, palette);
         }
         renderTerrainPerspective(document, viewport, pixels, depthBuffer, width, height, camera, palette);
+        if (viewport.showWater()
+                && viewport.waterRenderStyle() == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID
+                && document.getWaterLevel() > 0) {
+            drawFlatWaterPlaneGridPerspective(document, viewport, pixels, depthBuffer, width, height, camera);
+        }
         if (viewport.showObjects()) {
             fillBoxesPerspective(document, viewport, pixels, depthBuffer, width, height, camera, modelTextureColors, modelTexturesByName, palette);
         }
@@ -189,7 +225,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             drawTrucksPerspective(document.getTrucks(), pixels, width, height, camera);
         }
         if (viewport.showGroundBoxes()) {
-            drawGroundBoxesPerspective(document.getGroundBoxes(), pixels, width, height, camera);
+            drawGroundBoxesPerspective(document.getGroundBoxes(), viewport, pixels, width, height, camera);
         }
     }
 
@@ -296,8 +332,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
                 int terrainIndex = gx + gy * TERRAIN_GRID_SIZE;
                 pixels[py * width + px] = usesTerrainTextures(viewport)
-                        ? sampleTerrainColor(document, viewport.showWater(), palette, raw, clr, lte, terrainIndex, localX, localY)
-                        : terrainFillColor(document, viewport.showWater(), palette, raw, clr, lte, terrainIndex);
+                        ? sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY)
+                        : terrainFillColor(document, viewport, palette, raw, clr, lte, terrainIndex);
             }
         }
     }
@@ -329,8 +365,21 @@ public final class SoftwareMapRenderer implements MapRenderer {
                 ? TRAXX_WIRE_GRID
                 : TERRAIN_GRID_SUBTLE;
 
+        float camWorldX = viewport.cameraWorldX();
+        float camWorldY = viewport.cameraWorldY();
+        double farClipSq = (double) farClip * (double) farClip;
+
         for (int gy = minGridY; gy <= maxGridY; gy += meshStep) {
             for (int gx = minGridX; gx <= maxGridX; gx += meshStep) {
+                if (viewport.terrainGridExtentMode() == ViewportDefinition.TerrainGridExtentMode.CIRCULAR_XY_RADIUS) {
+                    float qx = (gx + meshStep * 0.5f) * ViewportDefinition.GRID_CELL_SIZE;
+                    float qy = (gy + meshStep * 0.5f) * ViewportDefinition.GRID_CELL_SIZE;
+                    float dx = qx - camWorldX;
+                    float dy = qy - camWorldY;
+                    if ((double) dx * dx + (double) dy * dy > farClipSq) {
+                        continue;
+                    }
+                }
                 Vec3 a = terrainPoint(raw, gx, gy);
                 Vec3 b = terrainPoint(raw, Math.min(255, gx + meshStep), gy);
                 Vec3 c = terrainPoint(raw, gx, Math.min(255, gy + meshStep));
@@ -342,7 +391,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
                 int terrainIndex = clamp(gx, 0, 255) + clamp(gy, 0, 255) * TERRAIN_GRID_SIZE;
                 int fillColor = viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY
                         ? TRAXX_WIRE_FILL
-                        : terrainFillColor(document, viewport.showWater(), palette, raw, clr, lte, terrainIndex);
+                        : terrainFillColor(document, viewport, palette, raw, clr, lte, terrainIndex);
                 if (!usesTerrainTextures(viewport) || document.getTextures().isEmpty() || clr == null) {
                     fillWorldTriangle(pixels, depthBuffer, width, height, camera, a, b, d, fillColor);
                     fillWorldTriangle(pixels, depthBuffer, width, height, camera, a, d, c, fillColor);
@@ -357,7 +406,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
                             b,
                             d,
                             document,
-                            viewport.showWater(),
+                            viewport,
                             palette,
                             raw,
                             clr,
@@ -372,7 +421,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
                             d,
                             c,
                             document,
-                            viewport.showWater(),
+                            viewport,
                             palette,
                             raw,
                             clr,
@@ -385,6 +434,52 @@ public final class SoftwareMapRenderer implements MapRenderer {
                     drawWorldLineDepthTested(pixels, depthBuffer, width, height, camera, c, a, edgeColor);
                 }
             }
+        }
+    }
+
+    /**
+     * Classic Traxx-style water: a horizontal plane at the water altitude with a bright blue 64 WU grid,
+     * depth-tested so terrain above the water occludes it.
+     */
+    private void drawFlatWaterPlaneGridPerspective(
+            TrackDocument document,
+            ViewportDefinition viewport,
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            PerspectiveCamera camera) {
+        byte[] raw = document.getTerrain().getRawData();
+        if (raw == null) {
+            return;
+        }
+        int waterLevel = document.getWaterLevel();
+        if (waterLevel <= 0) {
+            return;
+        }
+        float waterZ = waterLevel * ALTITUDE_SCALE;
+        int farClip = Math.max(ViewportDefinition.GRID_CELL_SIZE * 8, viewport.farClipWorld());
+        int minGridX = clamp((viewport.cameraWorldX() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
+        int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
+        int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
+        int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
+        float worldMax = ViewportDefinition.TRACK_WORLD_SIZE;
+        float y0 = Math.max(0, minGridY * (float) ViewportDefinition.GRID_CELL_SIZE);
+        float y1 = Math.min(worldMax, (maxGridY + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
+        float x0 = Math.max(0, minGridX * (float) ViewportDefinition.GRID_CELL_SIZE);
+        float x1 = Math.min(worldMax, (maxGridX + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
+
+        for (int gx = minGridX; gx <= maxGridX + 1 && gx <= 255; gx++) {
+            float wx = gx * (float) ViewportDefinition.GRID_CELL_SIZE;
+            drawWorldLineDepthTested(
+                    pixels, depthBuffer, width, height, camera,
+                    new Vec3(wx, y0, waterZ), new Vec3(wx, y1, waterZ), FLAT_WATER_PLANE_GRID);
+        }
+        for (int gy = minGridY; gy <= maxGridY + 1 && gy <= 255; gy++) {
+            float wy = gy * (float) ViewportDefinition.GRID_CELL_SIZE;
+            drawWorldLineDepthTested(
+                    pixels, depthBuffer, width, height, camera,
+                    new Vec3(x0, wy, waterZ), new Vec3(x1, wy, waterZ), FLAT_WATER_PLANE_GRID);
         }
     }
 
@@ -475,6 +570,12 @@ public final class SoftwareMapRenderer implements MapRenderer {
             return false;
         }
         if (topDownTerrainCacheShowWater != viewport.showWater()) {
+            return false;
+        }
+        if (topDownTerrainCacheWaterStyle != viewport.waterRenderStyle()) {
+            return false;
+        }
+        if (Float.compare(topDownTerrainCacheGamma, viewport.displayGamma()) != 0) {
             return false;
         }
         return topDownTerrainCacheContentStamp == contentStamp;
@@ -687,6 +788,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
     private void drawGroundBoxesTopDown(
             List<TrackGroundBox> groundBoxes,
+            ViewportDefinition viewport,
             int[] pixels,
             int width,
             int height,
@@ -696,7 +798,28 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int maxX = projection.worldToPixelX((groundBox.getX() + groundBox.getWidth()) * ViewportDefinition.GRID_CELL_SIZE);
             int minY = projection.worldToPixelY((groundBox.getY() + groundBox.getHeight()) * ViewportDefinition.GRID_CELL_SIZE);
             int maxY = projection.worldToPixelY(groundBox.getY() * ViewportDefinition.GRID_CELL_SIZE);
-            drawRect(pixels, width, height, Math.min(minX, maxX), Math.min(minY, maxY), Math.abs(maxX - minX), Math.abs(maxY - minY), BUILDING_WIREFRAME);
+            int x = Math.min(minX, maxX);
+            int y = Math.min(minY, maxY);
+            int rw = Math.abs(maxX - minX);
+            int rh = Math.abs(maxY - minY);
+            if (viewport.showGroundBoxGrid()) {
+                drawRect(pixels, width, height, x, y, rw, rh, BUILDING_WIREFRAME);
+            } else {
+                fillRectBlend(pixels, width, height, x, y, rw, rh, BUILDING_FILL, 0.22f);
+            }
+        }
+    }
+
+    private void fillRectBlend(int[] pixels, int width, int height, int x, int y, int rw, int rh, int fillArgb, float alpha) {
+        int x1 = clamp(x, 0, width - 1);
+        int y1 = clamp(y, 0, height - 1);
+        int x2 = clamp(x + rw, 0, width - 1);
+        int y2 = clamp(y + rh, 0, height - 1);
+        for (int py = y1; py <= y2; py++) {
+            for (int px = x1; px <= x2; px++) {
+                int i = py * width + px;
+                pixels[i] = blend(pixels[i], fillArgb, alpha);
+            }
         }
     }
 
@@ -716,6 +839,9 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
             TrackModel model = findModelForBox(modelsByName, box);
             boolean selected = i == viewport.selectedBoxIndex();
+            if (!viewport.showColliderBoxes() && isDefaultBox(model, box) && !selected) {
+                continue;
+            }
             if (!viewport.showModelGrid() && !selected) {
                 continue;
             }
@@ -761,6 +887,9 @@ public final class SoftwareMapRenderer implements MapRenderer {
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
                 fillModelBox(model, box, pixels, depthBuffer, width, height, camera, modelTextureColors, modelTexturesByName, palette);
             } else {
+                if (!viewport.showColliderBoxes() && isDefaultBox(model, box)) {
+                    continue;
+                }
                 if (isDefaultBox(model, box)) {
                     fillDefaultBox(buildBoxPrism(box), pixels, depthBuffer, width, height, camera);
                 } else {
@@ -773,10 +902,14 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
     private void drawGroundBoxesPerspective(
             List<TrackGroundBox> groundBoxes,
+            ViewportDefinition viewport,
             int[] pixels,
             int width,
             int height,
             PerspectiveCamera camera) {
+        if (!viewport.showGroundBoxGrid()) {
+            return;
+        }
         for (TrackGroundBox groundBox : groundBoxes) {
             if (!worldBoundsIntersectScreen(camera, buildGroundBoxVertices(groundBox), width, height)) {
                 continue;
@@ -902,13 +1035,13 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
     private int terrainFillColor(
             TrackDocument document,
-            boolean showWater,
+            ViewportDefinition viewport,
             int[] palette,
             byte[] raw,
             byte[] clr,
             byte[] lte,
             int terrainIndex) {
-        int color = sampleTerrainColor(document, showWater, palette, raw, clr, lte, terrainIndex, 32, 32);
+        int color = sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, 32, 32);
         if (color == 0) {
             color = TERRAIN_FILL_FALLBACK;
         }
@@ -917,7 +1050,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
     private int sampleTerrainColor(
             TrackDocument document,
-            boolean showWater,
+            ViewportDefinition viewport,
             int[] palette,
             byte[] raw,
             byte[] clr,
@@ -939,13 +1072,38 @@ public final class SoftwareMapRenderer implements MapRenderer {
             argb = modulateColor(argb, 0.35f + (light / 255.0f) * 0.65f);
         }
 
-        if (showWater && document.getWaterLevel() > 0 && raw != null && terrainIndex < raw.length) {
-            int terrainHeight = Byte.toUnsignedInt(raw[terrainIndex]);
-            if (terrainHeight <= document.getWaterLevel()) {
-                argb = blend(argb, WATER_TINT, 0.35f);
-            }
-        }
+        argb = applyWaterColor(document, viewport, raw, terrainIndex, localX, localY, argb);
         return argb;
+    }
+
+    private int applyWaterColor(
+            TrackDocument document,
+            ViewportDefinition viewport,
+            byte[] raw,
+            int terrainIndex,
+            int localX,
+            int localY,
+            int argb) {
+        if (!viewport.showWater() || document.getWaterLevel() <= 0 || raw == null || terrainIndex >= raw.length) {
+            return argb;
+        }
+        int terrainHeight = Byte.toUnsignedInt(raw[terrainIndex]);
+        if (terrainHeight > document.getWaterLevel()) {
+            return argb;
+        }
+        if (viewport.waterRenderStyle() == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID) {
+            if (viewport.projectionMode() == ViewportDefinition.ProjectionMode.PERSPECTIVE) {
+                return argb;
+            }
+            // Map / top-down: light grid on cell edges only (terrain still visible).
+            boolean nearCellEdge = localX <= 1 || localY <= 1 || localX >= ViewportDefinition.GRID_CELL_SIZE - 2
+                    || localY >= ViewportDefinition.GRID_CELL_SIZE - 2;
+            if (!nearCellEdge) {
+                return argb;
+            }
+            return blend(argb, FLAT_WATER_GRID_LINE, 0.55f);
+        }
+        return blend(argb, WATER_TINT, 0.35f);
     }
 
     private int sampleTextureColor(
@@ -1948,7 +2106,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             Vec3 worldB,
             Vec3 worldC,
             TrackDocument document,
-            boolean showWater,
+            ViewportDefinition viewport,
             int[] palette,
             byte[] raw,
             byte[] clr,
@@ -1971,7 +2129,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
                 worldB,
                 worldC,
                 document,
-                showWater,
+                viewport,
                 palette,
                 raw,
                 clr,
@@ -2294,7 +2452,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             Vec3 worldB,
             Vec3 worldC,
             TrackDocument document,
-            boolean showWater,
+            ViewportDefinition viewport,
             int[] palette,
             byte[] raw,
             byte[] clr,
@@ -2342,7 +2500,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
                 int localX = worldX & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int localY = worldY & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int terrainIndex = gx + gy * TERRAIN_GRID_SIZE;
-                pixels[index] = sampleTerrainColor(document, showWater, palette, raw, clr, lte, terrainIndex, localX, localY);
+                pixels[index] = sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY);
                 depthBuffer[index] = depth;
             }
         }

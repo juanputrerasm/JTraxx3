@@ -13,7 +13,7 @@ public final class TrackDocument {
 
     private String sourceName;
     private String comment = "";
-    private String prefix = "TRAXX";
+    private String prefix = "JTRAXX";
     private String trackName = "new track";
     private String localeName = "Traxxville USA";
     private TrackType trackType = TrackType.CIRCUIT;

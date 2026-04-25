@@ -25,7 +25,7 @@ final class LightingDialog extends JDialog {
         setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         setLayout(new BorderLayout(8, 8));
 
-        JLabel note = new JLabel("Stored as track metadata only. Editor render stays neutral.");
+        JLabel note = new JLabel("Stored as track metadata.");
         note.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
         add(note, BorderLayout.NORTH);
 

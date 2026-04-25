@@ -201,8 +201,10 @@ final class TrackComponentsDialog extends JDialog {
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton okButton = new JButton("OK");
+        okButton.setEnabled(false);
+        okButton.setToolTipText("Saving track components is not enabled in this build.");
         okButton.addActionListener(event -> applyAndClose());
-        JButton cancelButton = new JButton("Cancel");
+        JButton cancelButton = new JButton("Close");
         cancelButton.addActionListener(event -> dispose());
         buttons.add(okButton);
         buttons.add(cancelButton);

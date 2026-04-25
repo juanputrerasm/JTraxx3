@@ -18,7 +18,7 @@ import javax.swing.JPanel;
  */
 final class RenderViewportPanel extends JPanel {
     private BufferedImage image;
-    private String emptyMessage = "Open a POD or TXX track to begin.";
+    private String emptyMessage = "Open a POD or TXX file to begin.";
     private SelectionOverlay selectionOverlay;
     private DirectionOverlay directionOverlay;
     private final boolean scaleToFit;
@@ -30,7 +30,12 @@ final class RenderViewportPanel extends JPanel {
     RenderViewportPanel(boolean scaleToFit) {
         this.scaleToFit = scaleToFit;
         setBackground(Color.BLACK);
-        setPreferredSize(new Dimension(scaleToFit ? 180 : 1024, scaleToFit ? 180 : 768));
+        if (scaleToFit) {
+            setPreferredSize(new Dimension(180, 180));
+        } else {
+            setPreferredSize(new Dimension(800, 560));
+            setMinimumSize(new Dimension(320, 240));
+        }
         setFocusable(true);
         setRequestFocusEnabled(true);
         addMouseListener(new MouseAdapter() {
@@ -75,7 +80,10 @@ final class RenderViewportPanel extends JPanel {
     protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
         Graphics2D g2 = (Graphics2D) graphics.create();
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        Object interpolation = scaleToFit
+                ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+                : RenderingHints.VALUE_INTERPOLATION_BILINEAR;
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, interpolation);
         if (image == null) {
             g2.setColor(new Color(210, 210, 210));
             g2.drawString(emptyMessage, 16, 24);
@@ -85,9 +93,7 @@ final class RenderViewportPanel extends JPanel {
 
         int panelWidth = Math.max(1, getWidth());
         int panelHeight = Math.max(1, getHeight());
-        float scale = scaleToFit
-                ? Math.min(panelWidth / (float) image.getWidth(), panelHeight / (float) image.getHeight())
-                : 1.0f;
+        float scale = Math.min(panelWidth / (float) image.getWidth(), panelHeight / (float) image.getHeight());
         int drawWidth = Math.round(image.getWidth() * scale);
         int drawHeight = Math.round(image.getHeight() * scale);
         int drawX = (panelWidth - drawWidth) / 2;

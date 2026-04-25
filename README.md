@@ -1,7 +1,7 @@
 # JTraxx
 
-`JTraxx` is the planned Java 17 Maven rewrite of the original Traxx editor for
-Monster Truck Madness 1 and 2.
+`JTraxx` is the planned Java 17 Maven rewrite inspired by the original Track editor for
+Monster Truck Madness 1 and 2 called Traxx.
 
 This project starts from a migration analysis of the legacy Visual C++ codebase
 instead of a line-by-line translation. The goal is a 1:1 functional

@@ -14,10 +14,13 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Objects;
 import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
@@ -59,11 +62,12 @@ import javax.swing.event.ChangeListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 /**
- * First desktop shell for the Traxx-style editor window.
+ * Desktop shell for JTraxx
  */
 public final class JTraxxMainWindow extends JFrame {
-    private static final int FIXED_VIEWPORT_WIDTH = 1024;
-    private static final int FIXED_VIEWPORT_HEIGHT = 768;
+    /** Fallback render size when the viewport panel has not been laid out yet. */
+    private static final int DEFAULT_VIEWPORT_WIDTH = 1024;
+    private static final int DEFAULT_VIEWPORT_HEIGHT = 768;
     private final TrackDocumentLoader loader = new TrackDocumentLoader();
     private final SoftwareMapRenderer renderer = new SoftwareMapRenderer();
     private final BufferedImage appIconImage = UiImageSupport.loadAppIcon();
@@ -74,7 +78,7 @@ public final class JTraxxMainWindow extends JFrame {
     private final JProgressBar loadProgressBar = new JProgressBar(0, 100);
     private final JLabel cameraLocationLabel = new JLabel("X 0  Y 0  Z 0");
     private final JLabel controlsLabel = new JLabel(
-            "Keys: A/Z height, keys right of M strafe, Arrows move/turn, Page Up/Page Down pitch, Home north");
+            "Keys: A/Z height, </> strafe, Arrows move/turn, Page Up/Page Down pitch, Home north");
     private final JLabel trackLabel = new JLabel("No track loaded");
     private final JLabel countsLabel = new JLabel("");
     private final JButton gridModeButton = new JButton();
@@ -83,12 +87,15 @@ public final class JTraxxMainWindow extends JFrame {
     private final JCheckBox showObjectsCheckBox = new JCheckBox("Objects", true);
     private final JCheckBox showGroundBoxesCheckBox = new JCheckBox("Ground boxes", true);
     private final JCheckBox showModelGridCheckBox = new JCheckBox("Model grid", true);
-    private final JCheckBox showSelectionTextCheckBox = new JCheckBox("Selection text", true);
+    private final JCheckBox showGroundBoxGridCheckBox = new JCheckBox("Ground box grid", true);
+    private final JCheckBox showColliderBoxesCheckBox = new JCheckBox("Collider boxes (purple)", true);
     private final JCheckBox showWaterCheckBox = new JCheckBox("Water", true);
-    private final JCheckBox showBackdropCheckBox = new JCheckBox("Backdrop", true);
+    private boolean showSelectionText = true;
+    private boolean showBackdrop = true;
     private final JSlider visibleGridSlider = new JSlider(8, 128, 64);
     private final JLabel visibleGridLabel = new JLabel("Grid size 64");
-    private final JSlider zoomSlider = new JSlider(60, 240, 160);
+    private final JSlider zoomSlider = new JSlider(60, 240, 60);
+    private final JLabel zoomValueLabel = new JLabel("60%");
     private final JSpinner cameraXSpinner = new JSpinner(new SpinnerNumberModel(8192, 0, 16384, 32));
     private final JSpinner cameraYSpinner = new JSpinner(new SpinnerNumberModel(8192, 0, 16384, 32));
     private final JSpinner cameraZSpinner = new JSpinner(new SpinnerNumberModel(1800, 64, 8192, 32));
@@ -123,9 +130,13 @@ public final class JTraxxMainWindow extends JFrame {
     private Integer topDownCenterY;
     private ViewportDefinition.TerrainDisplayMode terrainDisplayMode = ViewportDefinition.TerrainDisplayMode.GRID_ONLY;
     private int selectedCourseIndex;
+    private ViewportDefinition.WaterRenderStyle waterRenderStyle = ViewportDefinition.WaterRenderStyle.TEXTURED_TINT;
+    private ViewportDefinition.TerrainGridExtentMode terrainGridExtentMode = ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB;
+    private float displayGamma = 1.0f;
+    private boolean viewportResizeRerenderPending;
 
     public JTraxxMainWindow(Path initialPath) {
-        super("JTraxx - Traxx");
+        super("JTraxx v0.5.5");
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
         setMinimumSize(new Dimension(1280, 860));
@@ -147,8 +158,22 @@ public final class JTraxxMainWindow extends JFrame {
         miniMapPanel.setEmptyMessage("Map");
         updateGridModeButtonText();
         updateVisibleGridLabel();
+        updateZoomValueLabels();
         bindRenderListeners();
         bindViewportKeyboardControls();
+        viewportPanel.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (currentDocument == null || viewportResizeRerenderPending) {
+                    return;
+                }
+                viewportResizeRerenderPending = true;
+                SwingUtilities.invokeLater(() -> {
+                    viewportResizeRerenderPending = false;
+                    rerender();
+                });
+            }
+        });
         updateModePanelsVisibility();
 
         if (initialPath != null) {
@@ -181,17 +206,19 @@ public final class JTraxxMainWindow extends JFrame {
         edit.add(menuItem("Track Components...", event -> showTrackComponentsDialog()));
         edit.addSeparator();
         edit.add(menuItem("Preferences...", event -> showPreferencesDialog()));
-        edit.add(menuItem("Undo", event -> showPlaceholder("Undo history belongs to the upcoming editor interaction step.")));
 
         JMenu view = new JMenu("View");
-        view.add(menuItem("Perspective View", event -> setProjectionMode(true)));
-        view.add(menuItem("Top Down View", event -> setProjectionMode(false)));
+        view.add(menuItem("Perspective View (3D)", event -> setProjectionMode(true)));
+        view.add(menuItem("Top Down View (Map)", event -> setProjectionMode(false)));
+        view.addSeparator();
         view.add(menuItem("Cycle Grid", event -> cycleTerrainDisplayMode()));
-        view.add(menuItem("Lighting...", event -> lightingDialog.setVisible(true)));
         view.add(menuItem("Zoom In", event -> adjustZoom(10)));
         view.add(menuItem("Zoom Out", event -> adjustZoom(-10)));
         view.add(menuItem("Reset Camera", event -> resetCameraToTrack()));
+        view.addSeparator();
         view.add(menuItem("Track Summary", event -> showTrackSummary()));
+        JMenu special = new JMenu("Special");
+        special.add(menuItem("Lighting...", event -> lightingDialog.setVisible(true)));
 
         JMenu navigation = new JMenu("Navigation");
         navigation.add(menuItem("Save Location", event -> saveCurrentLocation()));
@@ -206,6 +233,7 @@ public final class JTraxxMainWindow extends JFrame {
         menuBar.add(file);
         menuBar.add(edit);
         menuBar.add(view);
+        menuBar.add(special);
         menuBar.add(navigation);
         menuBar.add(help);
         return menuBar;
@@ -219,6 +247,7 @@ public final class JTraxxMainWindow extends JFrame {
         toolBar.addSeparator();
         toolBar.add(toolButton("3D", event -> setProjectionMode(true)));
         toolBar.add(toolButton("Map", event -> setProjectionMode(false)));
+        toolBar.addSeparator();
         gridModeButton.setFocusable(false);
         gridModeButton.addActionListener(event -> cycleTerrainDisplayMode());
         toolBar.add(gridModeButton);
@@ -329,26 +358,29 @@ public final class JTraxxMainWindow extends JFrame {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         JLabel zoomLabel = new JLabel("Zoom");
+        zoomValueLabel.setText(zoomSlider.getValue() + "%");
         zoomLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        zoomValueLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         zoomSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         zoomSlider.setMaximumSize(new Dimension(180, zoomSlider.getPreferredSize().height));
         showCoursesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showObjectsCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showGroundBoxesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showModelGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
-        showSelectionTextCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        showGroundBoxGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        showColliderBoxesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showWaterCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
-        showBackdropCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(zoomLabel);
         panel.add(zoomSlider);
+        panel.add(zoomValueLabel);
         panel.add(Box.createVerticalStrut(6));
         panel.add(showCoursesCheckBox);
         panel.add(showObjectsCheckBox);
         panel.add(showGroundBoxesCheckBox);
         panel.add(showModelGridCheckBox);
-        panel.add(showSelectionTextCheckBox);
+        panel.add(showGroundBoxGridCheckBox);
+        panel.add(showColliderBoxesCheckBox);
         panel.add(showWaterCheckBox);
-        panel.add(showBackdropCheckBox);
         return panel;
     }
 
@@ -429,6 +461,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void bindRenderListeners() {
         ChangeListener rerenderListener = event -> rerender();
+        zoomSlider.addChangeListener(event -> updateZoomValueLabels());
         zoomSlider.addChangeListener(rerenderListener);
         visibleGridSlider.addChangeListener(event -> {
             updateVisibleGridLabel();
@@ -444,9 +477,9 @@ public final class JTraxxMainWindow extends JFrame {
         showObjectsCheckBox.addActionListener(event -> rerender());
         showGroundBoxesCheckBox.addActionListener(event -> rerender());
         showModelGridCheckBox.addActionListener(event -> rerender());
-        showSelectionTextCheckBox.addActionListener(event -> rerender());
+        showGroundBoxGridCheckBox.addActionListener(event -> rerender());
+        showColliderBoxesCheckBox.addActionListener(event -> rerender());
         showWaterCheckBox.addActionListener(event -> rerender());
-        showBackdropCheckBox.addActionListener(event -> rerender());
         perspectiveModeButton.addActionListener(event -> rerender());
         topDownModeButton.addActionListener(event -> rerender());
         terrainModeButton.addActionListener(event -> onEditorModeChanged());
@@ -457,8 +490,8 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void bindViewportKeyboardControls() {
-        bindViewportAction("typed a", "camera-up-a", () -> moveCameraRelative(0.0, 0.0, 1.0));
-        bindViewportAction("typed z", "camera-down-z", () -> moveCameraRelative(0.0, 0.0, -1.0));
+        bindViewportAction("typed a", "viewport-a-key", this::onViewportAKey);
+        bindViewportAction("typed z", "viewport-z-key", this::onViewportZKey);
         bindViewportKeyStroke(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, 0), "camera-strafe-left-oem-comma", () ->
                 moveCameraRelative(0.0, -1.0, 0.0));
         bindViewportKeyStroke(KeyStroke.getKeyStroke(KeyEvent.VK_PERIOD, 0), "camera-strafe-right-oem-period", () ->
@@ -471,12 +504,12 @@ public final class JTraxxMainWindow extends JFrame {
         bindViewportAction("typed 9", "camera-pitch-up-nine", () -> nudgePitch(3.0));
         bindViewportAction("typed 5", "camera-level-five", this::levelPitch);
         bindViewportAction("typed 7", "camera-north-seven", this::viewNorth);
-        bindViewportAction("UP", "camera-forward", () -> moveCameraRelative(1.0, 0.0, 0.0));
-        bindViewportAction("DOWN", "camera-backward", () -> moveCameraRelative(-1.0, 0.0, 0.0));
-        bindViewportAction("LEFT", "camera-yaw-left", () -> nudgeYaw(-6.0));
-        bindViewportAction("RIGHT", "camera-yaw-right", () -> nudgeYaw(6.0));
-        bindViewportAction("shift UP", "camera-fast-forward", () -> moveCameraRelative(2.5, 0.0, 0.0));
-        bindViewportAction("shift DOWN", "camera-fast-backward", () -> moveCameraRelative(-2.5, 0.0, 0.0));
+        bindViewportAction("UP", "camera-forward-or-map-pan", this::onViewportArrowUp);
+        bindViewportAction("DOWN", "camera-backward-or-map-pan", this::onViewportArrowDown);
+        bindViewportAction("LEFT", "camera-yaw-left-or-map-pan", this::onViewportArrowLeft);
+        bindViewportAction("RIGHT", "camera-yaw-right-or-map-pan", this::onViewportArrowRight);
+        bindViewportAction("shift UP", "camera-fast-forward-or-map-pan", this::onViewportShiftArrowUp);
+        bindViewportAction("shift DOWN", "camera-fast-backward-or-map-pan", this::onViewportShiftArrowDown);
         bindViewportAction("PAGE_UP", "camera-pitch-up-page", () -> nudgePitch(3.0));
         bindViewportAction("PAGE_DOWN", "camera-pitch-down-page", () -> nudgePitch(-3.0));
         bindViewportAction("HOME", "camera-view-north-home", this::viewNorth);
@@ -484,7 +517,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void chooseAndOpenTrack() {
         JFileChooser chooser = new JFileChooser(currentSource != null ? currentSource.getParent().toFile() : null);
-        chooser.setFileFilter(new FileNameExtensionFilter("Traxx tracks (*.pod, *.txx)", "pod", "txx"));
+        chooser.setFileFilter(new FileNameExtensionFilter("MTM2 tracks (*.pod, *.txx)", "pod", "txx"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             openTrack(chooser.getSelectedFile().toPath());
         }
@@ -576,11 +609,109 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("No track is loaded yet.");
             return;
         }
-        JOptionPane.showMessageDialog(
-                this,
-                trackLabel.getText() + "\n" + countsLabel.getText(),
-                "Track Summary",
-                JOptionPane.INFORMATION_MESSAGE);
+        JTextArea area = new JTextArea(buildTrackSummaryText());
+        area.setEditable(false);
+        area.setRows(22);
+        area.setColumns(52);
+        area.setFont(UIManager.getFont("Label.font"));
+        area.setCaretPosition(0);
+        JScrollPane scroll = new JScrollPane(area);
+
+        JDialog dialog = new JDialog(this, "Track Summary", true);
+        dialog.setLayout(new BorderLayout(8, 8));
+        dialog.add(scroll, BorderLayout.CENTER);
+        JPanel south = new JPanel();
+        JButton close = new JButton("Close");
+        close.addActionListener(event -> dialog.dispose());
+        south.add(close);
+        dialog.add(south, BorderLayout.SOUTH);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private String buildTrackSummaryText() {
+        TrackDocument d = currentDocument;
+        String location = currentSource != null ? currentSource.toAbsolutePath().normalize().toString() : "(not saved to disk)";
+        String type = switch (d.getTrackType()) {
+            case CIRCUIT -> "Circuit";
+            case RALLY -> "Rally";
+            case RUMBLE -> "Rumble";
+        };
+        byte[] music = d.getMusicData();
+        String musicLine = music == null || music.length == 0
+                ? "Music: none embedded in track file"
+                : "Music: embedded, " + music.length + " bytes";
+
+        int texTotal = d.getTextures().size();
+        int texLoaded = countTexturesWithPixels(d.getTextures());
+        int modelTexTotal = d.getModelTextures().size();
+        int modelTexLoaded = countTexturesWithPixels(d.getModelTextures());
+        int modelsTotal = d.getModels().size();
+        int modelsLoaded = countModelsWithMesh(d.getModels());
+        String backdropLine = d.getBackdrop() != null && d.getBackdrop().getName() != null
+                ? "Backdrop model: " + d.getBackdrop().getName()
+                : "Backdrop model: none";
+
+        int courseSegments = d.getPrimaryCourse().getSegments().size();
+        int extCourses = d.getExtendedCourses().size();
+        int extSegments = 0;
+        for (TrackDocument.TrackCourse c : d.getExtendedCourses()) {
+            extSegments += c.getSegments().size();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Name: ").append(Objects.toString(d.getTrackName(), "")).append(System.lineSeparator());
+        sb.append("Locale: ").append(Objects.toString(d.getLocaleName(), "")).append(System.lineSeparator());
+        sb.append("Location: ").append(location).append(System.lineSeparator());
+        sb.append("Source file: ").append(Objects.toString(d.getSourceName(), "")).append(System.lineSeparator());
+        sb.append("Track type: ").append(type).append(System.lineSeparator());
+        sb.append(musicLine).append(System.lineSeparator());
+        sb.append("Ambient sound index: ").append(d.getAmbientSound()).append(System.lineSeparator());
+        sb.append("Palette: ").append(Objects.toString(d.getPalette().getName(), "(default)")).append(System.lineSeparator());
+        sb.append("Water level: ").append(d.getWaterLevel()).append(" / 255").append(System.lineSeparator());
+        sb.append(backdropLine).append(System.lineSeparator());
+        sb.append(System.lineSeparator());
+        sb.append("Textures (terrain list): ").append(texLoaded).append(" loaded / ").append(texTotal).append(" entries")
+                .append(System.lineSeparator());
+        sb.append("Textures (model materials): ").append(modelTexLoaded).append(" with pixels / ")
+                .append(modelTexTotal).append(" entries").append(System.lineSeparator());
+        sb.append("Models: ").append(modelsLoaded).append(" decoded / ").append(modelsTotal).append(" entries")
+                .append(System.lineSeparator());
+        sb.append("Box objects: ").append(d.getBoxes().size()).append(System.lineSeparator());
+        sb.append("Ground boxes: ").append(d.getGroundBoxes().size()).append(System.lineSeparator());
+        sb.append("Trucks: ").append(d.getTrucks().size()).append(System.lineSeparator());
+        sb.append("Sounds: ").append(d.getSounds().size()).append(System.lineSeparator());
+        sb.append("Animated textures: ").append(d.getAnimatedTextures().size()).append(System.lineSeparator());
+        sb.append("Courses: primary ").append(courseSegments).append(" segments; ")
+                .append(extCourses).append(" extra course(s), ").append(extSegments).append(" extra segments")
+                .append(System.lineSeparator());
+        String comment = Objects.toString(d.getComment(), "").trim();
+        if (!comment.isEmpty()) {
+            sb.append(System.lineSeparator()).append("Comment: ").append(comment).append(System.lineSeparator());
+        }
+        return sb.toString();
+    }
+
+    private static int countTexturesWithPixels(java.util.List<TrackDocument.TrackTexture> textures) {
+        int n = 0;
+        for (TrackDocument.TrackTexture t : textures) {
+            byte[] data = t.getData();
+            if (data != null && data.length > 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static int countModelsWithMesh(java.util.List<TrackDocument.TrackModel> models) {
+        int n = 0;
+        for (TrackDocument.TrackModel m : models) {
+            if (m.getData() != null && m.getData().length > 0 && !m.getPolygons().isEmpty()) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private void showTrackComponentsDialog() {
@@ -608,10 +739,10 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(iconLabel, BorderLayout.WEST);
 
         JTextArea aboutText = new JTextArea("""
-JTraxx v0.5 (Apr 17 2026) by Kmaster
-Based on Traxx
+JTraxx v0.5.5 (Apr 24 2026) by Kmaster
+Inspired by the work of Traxx team
 (c)1997 SoftParts
-(c)2005 Richard Borchard II
+(c)2005 Richard Borchard III
 www.mtm2.com
 """);
         aboutText.setEditable(false);
@@ -624,30 +755,110 @@ www.mtm2.com
 
     private void showPreferencesDialog() {
         JDialog dialog = new JDialog(this, "Preferences", true);
+        dialog.setResizable(false);
         dialog.setLayout(new BorderLayout(8, 8));
 
-        JPanel content = new JPanel(new GridLayout(1, 2, 8, 0));
+        JPanel content = new JPanel(new GridLayout(1, 2, 10, 0));
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
 
-        JPanel viewPanel = new JPanel(new GridLayout(0, 1, 6, 6));
+        JPanel viewPanel = new JPanel();
+        viewPanel.setLayout(new BoxLayout(viewPanel, BoxLayout.Y_AXIS));
+        viewPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         viewPanel.setBorder(BorderFactory.createTitledBorder("View"));
         JSlider dialogZoomSlider = new JSlider(zoomSlider.getMinimum(), zoomSlider.getMaximum(), zoomSlider.getValue());
+        JLabel dialogZoomValueLabel = new JLabel(dialogZoomSlider.getValue() + "%");
+        dialogZoomValueLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        dialogZoomSlider.addChangeListener(event -> dialogZoomValueLabel.setText(dialogZoomSlider.getValue() + "%"));
         JCheckBox dialogShowCourses = new JCheckBox("Courses", showCoursesCheckBox.isSelected());
         JCheckBox dialogShowObjects = new JCheckBox("Objects", showObjectsCheckBox.isSelected());
         JCheckBox dialogShowGroundBoxes = new JCheckBox("Ground boxes", showGroundBoxesCheckBox.isSelected());
         JCheckBox dialogShowModelGrid = new JCheckBox("Model grid", showModelGridCheckBox.isSelected());
-        JCheckBox dialogShowSelectionText = new JCheckBox("Selection text", showSelectionTextCheckBox.isSelected());
+        JCheckBox dialogShowGroundBoxGrid = new JCheckBox("Ground box grid", showGroundBoxGridCheckBox.isSelected());
+        JCheckBox dialogShowSelectionText = new JCheckBox("Selection text", showSelectionText);
         JCheckBox dialogShowWater = new JCheckBox("Water", showWaterCheckBox.isSelected());
-        JCheckBox dialogShowBackdrop = new JCheckBox("Backdrop", showBackdropCheckBox.isSelected());
-        viewPanel.add(new JLabel("Zoom"));
+        JCheckBox dialogShowBackdrop = new JCheckBox("Backdrop", showBackdrop);
+        JCheckBox dialogShowColliderBoxes = new JCheckBox("Collider boxes", showColliderBoxesCheckBox.isSelected());
+        JPanel waterStylePanel = new JPanel();
+        waterStylePanel.setLayout(new BoxLayout(waterStylePanel, BoxLayout.Y_AXIS));
+        waterStylePanel.setBorder(BorderFactory.createTitledBorder("Water (when enabled above)"));
+        JRadioButton dialogWaterTint = new JRadioButton("Tint terrain / textures", waterRenderStyle == ViewportDefinition.WaterRenderStyle.TEXTURED_TINT);
+        JRadioButton dialogWaterFlat = new JRadioButton("Flat water plane (Traxx-style)", waterRenderStyle == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID);
+        ButtonGroup waterStyleGroup = new ButtonGroup();
+        waterStyleGroup.add(dialogWaterTint);
+        waterStyleGroup.add(dialogWaterFlat);
+        waterStylePanel.add(dialogWaterTint);
+        waterStylePanel.add(dialogWaterFlat);
+
+        JPanel gammaPanel = new JPanel();
+        gammaPanel.setLayout(new BoxLayout(gammaPanel, BoxLayout.Y_AXIS));
+        gammaPanel.setBorder(BorderFactory.createTitledBorder("Gamma"));
+        int gammaSliderValue = Math.round(displayGamma * 100f);
+        gammaSliderValue = Math.max(50, Math.min(200, gammaSliderValue));
+        JSlider dialogGammaSlider = new JSlider(50, 200, gammaSliderValue);
+        JLabel dialogGammaLabel = new JLabel(String.format(Locale.US, "Gamma %.2f", dialogGammaSlider.getValue() / 100.0));
+        dialogGammaLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        dialogGammaSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
+        dialogGammaSlider.setMaximumSize(new Dimension(Integer.MAX_VALUE, dialogGammaSlider.getPreferredSize().height));
+        dialogGammaSlider.addChangeListener(event ->
+                dialogGammaLabel.setText(String.format(Locale.US, "Gamma %.2f", dialogGammaSlider.getValue() / 100.0)));
+        gammaPanel.add(dialogGammaLabel);
+        gammaPanel.add(dialogGammaSlider);
+
+        JPanel gridExtentPanel = new JPanel();
+        gridExtentPanel.setLayout(new BoxLayout(gridExtentPanel, BoxLayout.Y_AXIS));
+        gridExtentPanel.setBorder(BorderFactory.createTitledBorder("Terrain draw distance (3D)"));
+        JRadioButton dialogGridSquare = new JRadioButton(
+                "Square (Traxx-style)", terrainGridExtentMode == ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB);
+        JRadioButton dialogGridCircle = new JRadioButton(
+                "Circular radius", terrainGridExtentMode == ViewportDefinition.TerrainGridExtentMode.CIRCULAR_XY_RADIUS);
+        ButtonGroup gridExtentGroup = new ButtonGroup();
+        gridExtentGroup.add(dialogGridSquare);
+        gridExtentGroup.add(dialogGridCircle);
+        gridExtentPanel.add(dialogGridSquare);
+        gridExtentPanel.add(dialogGridCircle);
+
+        JLabel zoomLabel = new JLabel("Zoom");
+        zoomLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        viewPanel.add(zoomLabel);
+        dialogZoomSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
+        dialogZoomSlider.setMaximumSize(new Dimension(Integer.MAX_VALUE, dialogZoomSlider.getPreferredSize().height));
         viewPanel.add(dialogZoomSlider);
+        viewPanel.add(dialogZoomValueLabel);
         viewPanel.add(dialogShowCourses);
         viewPanel.add(dialogShowObjects);
         viewPanel.add(dialogShowGroundBoxes);
         viewPanel.add(dialogShowModelGrid);
+        viewPanel.add(dialogShowGroundBoxGrid);
         viewPanel.add(dialogShowSelectionText);
         viewPanel.add(dialogShowWater);
+        waterStylePanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        viewPanel.add(waterStylePanel);
         viewPanel.add(dialogShowBackdrop);
+        viewPanel.add(dialogShowColliderBoxes);
+        gammaPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        viewPanel.add(gammaPanel);
+        gridExtentPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        viewPanel.add(gridExtentPanel);
+        for (Component child : viewPanel.getComponents()) {
+            if (child instanceof JComponent jc) {
+                jc.setAlignmentX(Component.LEFT_ALIGNMENT);
+            }
+        }
+        for (Component child : waterStylePanel.getComponents()) {
+            if (child instanceof JComponent jc) {
+                jc.setAlignmentX(Component.LEFT_ALIGNMENT);
+            }
+        }
+        for (Component child : gammaPanel.getComponents()) {
+            if (child instanceof JComponent jc) {
+                jc.setAlignmentX(Component.LEFT_ALIGNMENT);
+            }
+        }
+        for (Component child : gridExtentPanel.getComponents()) {
+            if (child instanceof JComponent jc) {
+                jc.setAlignmentX(Component.LEFT_ALIGNMENT);
+            }
+        }
 
         JPanel cameraPanel = new JPanel(new GridLayout(0, 2, 6, 6));
         cameraPanel.setBorder(BorderFactory.createTitledBorder("Camera"));
@@ -679,9 +890,18 @@ www.mtm2.com
             showObjectsCheckBox.setSelected(dialogShowObjects.isSelected());
             showGroundBoxesCheckBox.setSelected(dialogShowGroundBoxes.isSelected());
             showModelGridCheckBox.setSelected(dialogShowModelGrid.isSelected());
-            showSelectionTextCheckBox.setSelected(dialogShowSelectionText.isSelected());
+            showGroundBoxGridCheckBox.setSelected(dialogShowGroundBoxGrid.isSelected());
+            showSelectionText = dialogShowSelectionText.isSelected();
             showWaterCheckBox.setSelected(dialogShowWater.isSelected());
-            showBackdropCheckBox.setSelected(dialogShowBackdrop.isSelected());
+            waterRenderStyle = dialogWaterFlat.isSelected()
+                    ? ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID
+                    : ViewportDefinition.WaterRenderStyle.TEXTURED_TINT;
+            showBackdrop = dialogShowBackdrop.isSelected();
+            showColliderBoxesCheckBox.setSelected(dialogShowColliderBoxes.isSelected());
+            displayGamma = dialogGammaSlider.getValue() / 100.0f;
+            terrainGridExtentMode = dialogGridCircle.isSelected()
+                    ? ViewportDefinition.TerrainGridExtentMode.CIRCULAR_XY_RADIUS
+                    : ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB;
             cameraXSpinner.setValue(dialogCameraX.getValue());
             cameraYSpinner.setValue(dialogCameraY.getValue());
             cameraZSpinner.setValue(dialogCameraZ.getValue());
@@ -711,7 +931,7 @@ www.mtm2.com
         if (currentDocument == null) {
             trackLabel.setText("No track loaded");
             countsLabel.setText("");
-            setTitle("JTraxx - Traxx");
+            setTitle("JTraxx");
             selectedCourseIndex = 0;
             rebuildCoursePanel();
             sceneListModel.clear();
@@ -744,7 +964,7 @@ www.mtm2.com
         cameraZSpinner.setValue(defaults.cameraZ());
         yawSpinner.setValue((double) defaults.yawDegrees());
         pitchSpinner.setValue((double) defaults.pitchDegrees());
-        zoomSlider.setValue(160);
+        zoomSlider.setValue(60);
         perspectiveModeButton.setSelected(true);
     }
 
@@ -783,6 +1003,10 @@ www.mtm2.com
         visibleGridLabel.setText("Grid size " + visibleGridSlider.getValue());
         visibleGridLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         visibleGridSlider.setAlignmentX(Component.CENTER_ALIGNMENT);
+    }
+
+    private void updateZoomValueLabels() {
+        zoomValueLabel.setText(zoomSlider.getValue() + "%");
     }
 
     private void updateAltitudeLockLabel() {
@@ -834,6 +1058,106 @@ www.mtm2.com
         } catch (NumberFormatException ignored) {
             return -1;
         }
+    }
+
+    private void onViewportAKey() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownZoomAltitude(2);
+        } else {
+            moveCameraRelative(0.0, 0.0, 1.0);
+        }
+    }
+
+    private void onViewportZKey() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownZoomAltitude(-2);
+        } else {
+            moveCameraRelative(0.0, 0.0, -1.0);
+        }
+    }
+
+    private void onViewportArrowUp() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(0, 1);
+        } else {
+            moveCameraRelative(1.0, 0.0, 0.0);
+        }
+    }
+
+    private void onViewportArrowDown() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(0, -1);
+        } else {
+            moveCameraRelative(-1.0, 0.0, 0.0);
+        }
+    }
+
+    private void onViewportArrowLeft() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(-1, 0);
+        } else {
+            nudgeYaw(-6.0);
+        }
+    }
+
+    private void onViewportArrowRight() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(1, 0);
+        } else {
+            nudgeYaw(6.0);
+        }
+    }
+
+    private void onViewportShiftArrowUp() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(0, 2);
+        } else {
+            moveCameraRelative(2.5, 0.0, 0.0);
+        }
+    }
+
+    private void onViewportShiftArrowDown() {
+        if (topDownModeButton.isSelected()) {
+            nudgeTopDownMap(0, -2);
+        } else {
+            moveCameraRelative(-2.5, 0.0, 0.0);
+        }
+    }
+
+    private void ensureTopDownCenterInitialized() {
+        if (currentDocument == null) {
+            return;
+        }
+        if (topDownCenterX == null || topDownCenterY == null) {
+            int[] center = TrackViewSupport.computeSuggestedCenter(currentDocument);
+            topDownCenterX = center[0];
+            topDownCenterY = center[1];
+        }
+    }
+
+    private int topDownKeyboardPanStep() {
+        int cells = Math.max(1, visibleGridSlider.getValue());
+        return Math.max(ViewportDefinition.GRID_CELL_SIZE, cells * ViewportDefinition.GRID_CELL_SIZE / 8);
+    }
+
+    private void nudgeTopDownMap(int dirX, int dirY) {
+        if (currentDocument == null || !topDownModeButton.isSelected()) {
+            return;
+        }
+        ensureTopDownCenterInitialized();
+        int step = topDownKeyboardPanStep();
+        topDownCenterX = clampInt(topDownCenterX + dirX * step, 0, ViewportDefinition.TRACK_WORLD_SIZE);
+        topDownCenterY = clampInt(topDownCenterY + dirY * step, 0, ViewportDefinition.TRACK_WORLD_SIZE);
+        rerender();
+    }
+
+    /** In map view, A/Z adjust the visible span like camera height: A higher (zoom out), Z lower (zoom in). */
+    private void nudgeTopDownZoomAltitude(int deltaCells) {
+        if (currentDocument == null || !topDownModeButton.isSelected()) {
+            return;
+        }
+        int next = clampInt(visibleGridSlider.getValue() + deltaCells, visibleGridSlider.getMinimum(), visibleGridSlider.getMaximum());
+        visibleGridSlider.setValue(next);
     }
 
     private void moveCameraRelative(double forwardScale, double strafeScale, double verticalScale) {
@@ -911,7 +1235,7 @@ www.mtm2.com
 
     private void rerender() {
         if (currentDocument == null) {
-            viewportPanel.setEmptyMessage("Open a POD or TXX track to begin.");
+            viewportPanel.setEmptyMessage("Open a POD or TXX file to begin.");
             miniMapPanel.setEmptyMessage("Map");
             viewportPanel.setSelectionOverlay(null, null, null);
             miniMapPanel.setDirectionOverlay(null, null, null, null);
@@ -931,9 +1255,19 @@ www.mtm2.com
         }
     }
 
+    private int viewportRenderWidth() {
+        int w = viewportPanel.getWidth();
+        return w > 32 ? Math.max(320, w) : DEFAULT_VIEWPORT_WIDTH;
+    }
+
+    private int viewportRenderHeight() {
+        int h = viewportPanel.getHeight();
+        return h > 32 ? Math.max(240, h) : DEFAULT_VIEWPORT_HEIGHT;
+    }
+
     private ViewportDefinition createCurrentViewport() {
-        int width = FIXED_VIEWPORT_WIDTH;
-        int height = FIXED_VIEWPORT_HEIGHT;
+        int width = viewportRenderWidth();
+        int height = viewportRenderHeight();
         ViewportDefinition.EditorMode editorMode = currentEditorMode();
         int selectedBoxIndex = selectedBoxIndex();
 
@@ -955,10 +1289,15 @@ www.mtm2.com
                     showObjectsCheckBox.isSelected(),
                     showGroundBoxesCheckBox.isSelected(),
                     showModelGridCheckBox.isSelected(),
-                    showSelectionTextCheckBox.isSelected(),
+                    showGroundBoxGridCheckBox.isSelected(),
+                    showSelectionText,
                     showWaterCheckBox.isSelected(),
-                    showBackdropCheckBox.isSelected(),
-                    selectedBoxIndex);
+                    waterRenderStyle,
+                    showBackdrop,
+                    selectedBoxIndex,
+                    terrainGridExtentMode,
+                    showColliderBoxesCheckBox.isSelected(),
+                    displayGamma);
         }
 
         float effectiveFov = clamp(60.0f / Math.max(0.1f, zoomSlider.getValue() / 100.0f), 12.0f, 120.0f);
@@ -980,11 +1319,16 @@ www.mtm2.com
                 showObjectsCheckBox.isSelected(),
                 showGroundBoxesCheckBox.isSelected(),
                 showModelGridCheckBox.isSelected(),
-                showSelectionTextCheckBox.isSelected(),
+                showGroundBoxGridCheckBox.isSelected(),
+                showSelectionText,
                 showWaterCheckBox.isSelected(),
-                showBackdropCheckBox.isSelected(),
+                waterRenderStyle,
+                showBackdrop,
                 selectedBoxIndex,
-                1);
+                1,
+                terrainGridExtentMode,
+                showColliderBoxesCheckBox.isSelected(),
+                displayGamma);
     }
 
     private RenderFrame createMiniMapFrame() {
@@ -1002,12 +1346,57 @@ www.mtm2.com
                 int shade = 48 + Math.round((altitude / 255.0f) * 192.0f);
                 int color = 0xFF000000 | (shade << 16) | (shade << 8) | shade;
                 if (showWaterCheckBox.isSelected() && altitude <= waterLevel && waterLevel > 0) {
-                    color = 0xFFB8B8B8;
+                    if (waterRenderStyle == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID) {
+                        // One terrain column/row per 64 world units — draw ~1px lines near cell boundaries in map space.
+                        double gxF = (x / (double) Math.max(1, width - 1)) * 255.0;
+                        double gyF = ((height - 1 - y) / (double) Math.max(1, height - 1)) * 255.0;
+                        double pxGx = 255.0 / Math.max(1, width - 1);
+                        double pxGy = 255.0 / Math.max(1, height - 1);
+                        double thrX = 0.45 * pxGx;
+                        double thrY = 0.45 * pxGy;
+                        boolean nearCellEdge = fractDistToGridInt(gxF) <= thrX || fractDistToGridInt(gyF) <= thrY;
+                        if (nearCellEdge) {
+                            int line = 0xFF4A8FD0;
+                            int a = (line >>> 24) & 0xFF;
+                            int br = (color >> 16) & 0xFF;
+                            int bg = (color >> 8) & 0xFF;
+                            int bb = color & 0xFF;
+                            int lr = (line >> 16) & 0xFF;
+                            int lg = (line >> 8) & 0xFF;
+                            int lb = line & 0xFF;
+                            float t = 0.55f;
+                            int r = Math.round(br * (1 - t) + lr * t);
+                            int g = Math.round(bg * (1 - t) + lg * t);
+                            int b = Math.round(bb * (1 - t) + lb * t);
+                            color = (a << 24) | (r << 16) | (g << 8) | b;
+                        }
+                    } else {
+                        color = 0xFFB8B8B8;
+                    }
                 }
                 pixels[y * width + x] = color;
             }
         }
+        applyDisplayGammaToArgbPixels(pixels, displayGamma);
         return new RenderFrame(width, height, pixels);
+    }
+
+    private static void applyDisplayGammaToArgbPixels(int[] pixels, float gamma) {
+        if (gamma <= 0.01f || Math.abs(gamma - 1.0f) < 0.001f) {
+            return;
+        }
+        double invGamma = 1.0 / gamma;
+        for (int i = 0; i < pixels.length; i++) {
+            int p = pixels[i];
+            int a = (p >>> 24) & 0xFF;
+            int r = (p >> 16) & 0xFF;
+            int g = (p >> 8) & 0xFF;
+            int b = p & 0xFF;
+            r = clampInt((int) Math.round(255.0 * Math.pow(r / 255.0, invGamma)), 0, 255);
+            g = clampInt((int) Math.round(255.0 * Math.pow(g / 255.0, invGamma)), 0, 255);
+            b = clampInt((int) Math.round(255.0 * Math.pow(b / 255.0, invGamma)), 0, 255);
+            pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
     }
 
     private void updateMiniMapMarker() {
@@ -1451,6 +1840,12 @@ www.mtm2.com
         button.setMargin(new Insets(4, 8, 4, 8));
         button.addActionListener(listener);
         return button;
+    }
+
+    /** Distance from {@code v} to the nearest integer; 0 on cell boundaries in continuous map space. */
+    private static double fractDistToGridInt(double v) {
+        double f = v - Math.floor(v);
+        return Math.min(f, 1.0 - f);
     }
 
     private static void addFormRow(JPanel form, String label, JComponent component) {
