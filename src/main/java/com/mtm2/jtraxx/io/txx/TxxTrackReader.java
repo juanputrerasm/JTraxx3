@@ -60,13 +60,21 @@ public final class TxxTrackReader {
     };
     private final TrackModelBinDecoder modelDecoder = new TrackModelBinDecoder();
     private final LoadProgressListener progressListener;
+    private final Path configuredArtFolder;
+    private final Path configuredModelsFolder;
 
     public TxxTrackReader() {
         this(LoadProgressListener.NONE);
     }
 
     public TxxTrackReader(LoadProgressListener progressListener) {
+        this(progressListener, null, null);
+    }
+
+    public TxxTrackReader(LoadProgressListener progressListener, Path configuredArtFolder, Path configuredModelsFolder) {
         this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
+        this.configuredArtFolder = configuredArtFolder;
+        this.configuredModelsFolder = configuredModelsFolder;
     }
 
     public TrackDocument read(Path path) throws IOException {
@@ -74,8 +82,12 @@ public final class TxxTrackReader {
     }
 
     public TrackLoadResult readWithReport(Path path) throws IOException {
+        return readWithReport(Files.readAllBytes(path), path.getFileName().toString(), path.getParent());
+    }
+
+    public TrackLoadResult readWithReport(byte[] payload, String sourceName, Path assetRoot) throws IOException {
         progress("Reading TXX file", 5);
-        LegacyBinaryReader reader = new LegacyBinaryReader(Files.readAllBytes(path));
+        LegacyBinaryReader reader = new LegacyBinaryReader(payload);
         String header = reader.readFixedAscii(10);
         int version = switch (header) {
             case "TRAXXV1" -> 1;
@@ -87,7 +99,7 @@ public final class TxxTrackReader {
         }
 
         TrackDocument document = new TrackDocument();
-        document.setSourceName(path.getFileName().toString());
+        document.setSourceName(sourceName);
         // CTrackPOD::LoadBinary reads four strings (comment, prefix, track_name, locale). Some TXX sources store the
         // visible title in the first slot and notes in the third; by default we map first → track name and third →
         // comment. Set -Djtraxx.txx.strictStrings=true for exact C++ field names (first → comment, third → track name).
@@ -215,7 +227,7 @@ public final class TxxTrackReader {
         }
 
         progress("Loading external ART and MODELS", 86);
-        List<String> warnings = hydrateExternalAssets(document, path.getParent());
+        List<String> warnings = hydrateExternalAssets(document, assetRoot);
         progress("TXX track loaded", 95);
         return new TrackLoadResult(document, warnings);
     }
@@ -408,12 +420,12 @@ public final class TxxTrackReader {
     }
 
     private List<String> hydrateExternalAssets(TrackDocument document, Path root) {
-        if (root == null) {
+        if (root == null && (configuredArtFolder == null || configuredModelsFolder == null)) {
             return List.of("ART\\ and MODELS\\ folders are unavailable because the TXX file has no parent folder.");
         }
 
-        Path artFolder = root.resolve("ART");
-        Path modelsFolder = root.resolve("MODELS");
+        Path artFolder = configuredArtFolder != null ? configuredArtFolder : root.resolve("ART");
+        Path modelsFolder = configuredModelsFolder != null ? configuredModelsFolder : root.resolve("MODELS");
         Set<String> missing = new LinkedHashSet<>();
 
         int textureTotal = Math.max(1, document.getTextures().size());

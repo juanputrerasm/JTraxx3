@@ -4,6 +4,10 @@ import com.mtm2.jtraxx.app.TrackDocumentLoader;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.app.TrackViewSupport;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.io.pod.PodAssetExtractor;
+import com.mtm2.jtraxx.io.pod.PodTrackExporter;
+import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
+import com.mtm2.jtraxx.prefs.ApplicationPreferences;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
@@ -19,6 +23,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
@@ -44,6 +49,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JSpinner;
@@ -65,12 +71,18 @@ import javax.swing.filechooser.FileNameExtensionFilter;
  * Desktop shell for JTraxx
  */
 public final class JTraxxMainWindow extends JFrame {
+    private static final String APP_NAME = "JTraxx";
+    private static final String APP_VERSION = "0.5.6";
     /** Fallback render size when the viewport panel has not been laid out yet. */
     private static final int DEFAULT_VIEWPORT_WIDTH = 1024;
     private static final int DEFAULT_VIEWPORT_HEIGHT = 768;
-    private final TrackDocumentLoader loader = new TrackDocumentLoader();
     private final SoftwareMapRenderer renderer = new SoftwareMapRenderer();
+    private final PodAssetExtractor assetExtractor = new PodAssetExtractor();
+    private final PodTrackExporter podTrackExporter = new PodTrackExporter();
+    private final TxxTrackWriter txxTrackWriter = new TxxTrackWriter();
     private final BufferedImage appIconImage = UiImageSupport.loadAppIcon();
+    private ApplicationPreferences preferences = ApplicationPreferences.load();
+    private TrackDocumentLoader loader = new TrackDocumentLoader(preferences);
 
     private final RenderViewportPanel viewportPanel = new RenderViewportPanel(false);
     private final RenderViewportPanel miniMapPanel = new RenderViewportPanel(true);
@@ -91,6 +103,7 @@ public final class JTraxxMainWindow extends JFrame {
     private final JCheckBox showColliderBoxesCheckBox = new JCheckBox("Collider boxes (purple)", true);
     private final JCheckBox showWaterCheckBox = new JCheckBox("Water", true);
     private boolean showSelectionText = true;
+    private boolean showCrosshair = true;
     private boolean showBackdrop = true;
     private final JSlider visibleGridSlider = new JSlider(8, 128, 64);
     private final JLabel visibleGridLabel = new JLabel("Grid size 64");
@@ -101,6 +114,10 @@ public final class JTraxxMainWindow extends JFrame {
     private final JSpinner cameraZSpinner = new JSpinner(new SpinnerNumberModel(1800, 64, 8192, 32));
     private final JSpinner yawSpinner = new JSpinner(new SpinnerNumberModel(35.0, -360.0, 360.0, 1.0));
     private final JSpinner pitchSpinner = new JSpinner(new SpinnerNumberModel(-24.0, -89.0, 10.0, 1.0));
+    private final JCheckBox paintModeCheckBox = new JCheckBox("Paint Mode");
+    private final JSpinner paintWidthSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 16, 1));
+    private final JSpinner paintHeightSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 16, 1));
+    private final JLabel paintTextureLabel = new JLabel("Texture: <none>");
     private final JToggleButton perspectiveModeButton = new JToggleButton("3D", true);
     private final JToggleButton topDownModeButton = new JToggleButton("Map");
     private final JToggleButton terrainModeButton = new JToggleButton("Terrain");
@@ -125,6 +142,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private TrackDocument currentDocument;
     private Path currentSource;
+    private Path currentPatternPath;
     private int currentTrackIndex;
     private Integer topDownCenterX;
     private Integer topDownCenterY;
@@ -134,9 +152,16 @@ public final class JTraxxMainWindow extends JFrame {
     private ViewportDefinition.TerrainGridExtentMode terrainGridExtentMode = ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB;
     private float displayGamma = 1.0f;
     private boolean viewportResizeRerenderPending;
+    private PickOverlay currentPickOverlay;
+    private TerrainPick lastTerrainPick;
+    private TerrainPick pendingCourseStartPick;
+    private String selectedPaintTextureName;
+    private int[] textureAreaClipboard;
+    private int textureAreaClipboardWidth;
+    private int textureAreaClipboardHeight;
 
     public JTraxxMainWindow(Path initialPath) {
-        super("JTraxx v0.5.5");
+        super(APP_NAME + " v" + APP_VERSION);
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
         setMinimumSize(new Dimension(1280, 860));
@@ -156,11 +181,15 @@ public final class JTraxxMainWindow extends JFrame {
         miniMapPanel.setMinimumSize(new Dimension(180, 180));
         miniMapPanel.setMaximumSize(new Dimension(180, 180));
         miniMapPanel.setEmptyMessage("Map");
+        applyPreferencesToControls();
         updateGridModeButtonText();
         updateVisibleGridLabel();
         updateZoomValueLabels();
         bindRenderListeners();
         bindViewportKeyboardControls();
+        viewportPanel.setFrameClickListener(this::handleViewportClick);
+        viewportPanel.setFrameHoverListener(this::handleViewportHover);
+        viewportPanel.setFramePopupListener(this::showViewportPopup);
         viewportPanel.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -198,6 +227,9 @@ public final class JTraxxMainWindow extends JFrame {
         JMenu file = new JMenu("File");
         file.add(menuItem("Open Track...", event -> chooseAndOpenTrack()));
         file.add(menuItem("Reload Track", event -> reloadTrack()));
+        file.add(menuItem("Extract Models and Art...", event -> extractModelsAndArt()));
+        file.add(menuItem("Save TXX As...", event -> saveTxxAs()));
+        file.add(menuItem("Write POD File...", event -> writePodFile()));
         file.add(menuItem("Export View PNG...", event -> exportCurrentViewport()));
         file.addSeparator();
         file.add(menuItem("Exit", event -> dispose()));
@@ -211,6 +243,10 @@ public final class JTraxxMainWindow extends JFrame {
         view.add(menuItem("Perspective View (3D)", event -> setProjectionMode(true)));
         view.add(menuItem("Top Down View (Map)", event -> setProjectionMode(false)));
         view.addSeparator();
+        view.add(menuItem("Textures...", event -> showTextureViewer()));
+        view.add(menuItem("Models...", event -> showModelViewer()));
+        view.add(menuItem("Patterns...", event -> showPatternsDialog()));
+        view.addSeparator();
         view.add(menuItem("Cycle Grid", event -> cycleTerrainDisplayMode()));
         view.add(menuItem("Zoom In", event -> adjustZoom(10)));
         view.add(menuItem("Zoom Out", event -> adjustZoom(-10)));
@@ -219,6 +255,8 @@ public final class JTraxxMainWindow extends JFrame {
         view.add(menuItem("Track Summary", event -> showTrackSummary()));
         JMenu special = new JMenu("Special");
         special.add(menuItem("Lighting...", event -> lightingDialog.setVisible(true)));
+        special.add(menuItem("Weather Mask...", event -> editWeatherMask()));
+        special.add(menuItem("Random Terrain...", event -> generateRandomTerrain()));
 
         JMenu navigation = new JMenu("Navigation");
         navigation.add(menuItem("Save Location", event -> saveCurrentLocation()));
@@ -291,6 +329,8 @@ public final class JTraxxMainWindow extends JFrame {
         courseSection = collapsibleSection("Course", buildCoursePanel(), true);
         sidebar.add(courseSection);
         sidebar.add(Box.createVerticalStrut(8));
+        sidebar.add(collapsibleSection("Paint", buildPaintPanel(), true));
+        sidebar.add(Box.createVerticalStrut(8));
         sidebar.add(collapsibleSection("View", buildViewPanel(), true));
         sidebar.add(Box.createVerticalStrut(8));
         sidebar.add(collapsibleSection("Camera", buildCameraPanel(), false));
@@ -351,6 +391,27 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(summaryScroll, BorderLayout.NORTH);
         propertiesEditorPanel.add(new JLabel("No editable object selected."), BorderLayout.NORTH);
         panel.add(propertiesEditorPanel, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel buildPaintPanel() {
+        JPanel panel = new JPanel(new GridLayout(0, 2, 6, 6));
+        paintModeCheckBox.addActionListener(event -> {
+            if (!paintModeCheckBox.isSelected()) {
+                viewportPanel.setCellOverlay(null, null, null, null);
+            }
+        });
+        panel.add(paintModeCheckBox);
+        panel.add(new JLabel(""));
+        panel.add(new JLabel("Width"));
+        panel.add(paintWidthSpinner);
+        panel.add(new JLabel("Height"));
+        panel.add(paintHeightSpinner);
+        paintTextureLabel.setToolTipText("Texture selected from View > Textures or the texture context menu.");
+        panel.add(paintTextureLabel);
+        JButton choose = new JButton("Textures...");
+        choose.addActionListener(event -> showTextureViewer());
+        panel.add(choose);
         return panel;
     }
 
@@ -516,8 +577,8 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void chooseAndOpenTrack() {
-        JFileChooser chooser = new JFileChooser(currentSource != null ? currentSource.getParent().toFile() : null);
-        chooser.setFileFilter(new FileNameExtensionFilter("MTM2 tracks (*.pod, *.txx)", "pod", "txx"));
+        JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
+        chooser.setFileFilter(new FileNameExtensionFilter("MTM tracks (*.pod, *.txx, *.sit)", "pod", "txx", "sit"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             openTrack(chooser.getSelectedFile().toPath());
         }
@@ -583,12 +644,123 @@ public final class JTraxxMainWindow extends JFrame {
         openTrack(currentSource);
     }
 
+    private void extractModelsAndArt() {
+        JFileChooser podChooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
+        podChooser.setFileFilter(new FileNameExtensionFilter("POD archives (*.pod)", "pod"));
+        if (currentSource != null && currentSource.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".pod")) {
+            podChooser.setSelectedFile(currentSource.toFile());
+        }
+        if (podChooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        JFileChooser outputChooser = new JFileChooser(folderOrNull(preferences.podFolder()));
+        outputChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        outputChooser.setDialogTitle("Choose Extraction Folder");
+        if (outputChooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        Path podPath = podChooser.getSelectedFile().toPath();
+        Path outputFolder = outputChooser.getSelectedFile().toPath();
+        beginLoadingProgress("Extracting assets from " + podPath.getFileName(), 0);
+        new SwingWorker<PodAssetExtractor.ExtractionResult, LoadingProgress>() {
+            @Override
+            protected PodAssetExtractor.ExtractionResult doInBackground() throws Exception {
+                publish(new LoadingProgress("Reading POD archive", 10));
+                PodAssetExtractor.ExtractionResult result = assetExtractor.extractModelsAndArt(podPath, outputFolder);
+                publish(new LoadingProgress("Writing extracted files", 95));
+                return result;
+            }
+
+            @Override
+            protected void process(java.util.List<LoadingProgress> chunks) {
+                if (!chunks.isEmpty()) {
+                    LoadingProgress latest = chunks.get(chunks.size() - 1);
+                    updateLoadingProgress(latest.message(), latest.percent());
+                }
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    PodAssetExtractor.ExtractionResult result = get();
+                    finishLoadingProgress("Extracted " + result.extractedEntries() + " assets");
+                    JOptionPane.showMessageDialog(
+                            JTraxxMainWindow.this,
+                            "Extracted " + result.extractedEntries() + " ART/MODELS entries ("
+                                    + result.bytesWritten() + " bytes).\n"
+                                    + "Skipped " + result.skippedEntries() + " non-asset entries.\n\n"
+                                    + "Output folder:\n" + result.outputFolder(),
+                            "Extract Models and Art",
+                            JOptionPane.INFORMATION_MESSAGE);
+                    viewportPanel.requestFocusInWindow();
+                } catch (Exception ex) {
+                    failLoadingProgress("Extraction failed");
+                    JOptionPane.showMessageDialog(
+                            JTraxxMainWindow.this,
+                            "Failed to extract assets:\n" + ex.getMessage(),
+                            "Extract Models and Art",
+                            JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void saveTxxAs() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before saving a TXX file.");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
+        String baseName = currentSource != null ? currentSource.getFileName().toString() : "track";
+        int dot = baseName.lastIndexOf('.');
+        if (dot >= 0) {
+            baseName = baseName.substring(0, dot);
+        }
+        chooser.setSelectedFile(new File(baseName + ".txx"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Traxx working file (*.txx)", "txx"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            txxTrackWriter.write(currentDocument, chooser.getSelectedFile().toPath());
+            statusLabel.setText("Saved " + chooser.getSelectedFile().getName());
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Save TXX", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void writePodFile() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before writing a POD file.");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
+        String baseName = currentSource != null ? currentSource.getFileName().toString() : "track";
+        int dot = baseName.lastIndexOf('.');
+        if (dot >= 0) {
+            baseName = baseName.substring(0, dot);
+        }
+        chooser.setSelectedFile(new File(baseName + ".pod"));
+        chooser.setFileFilter(new FileNameExtensionFilter("POD archive (*.pod)", "pod"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            podTrackExporter.write(currentDocument, chooser.getSelectedFile().toPath());
+            statusLabel.setText("Wrote " + chooser.getSelectedFile().getName());
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Write POD File", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     private void exportCurrentViewport() {
         if (currentDocument == null) {
             showPlaceholder("Load a track before exporting the viewport.");
             return;
         }
-        JFileChooser chooser = new JFileChooser(currentSource != null ? currentSource.getParent().toFile() : null);
+        JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
         chooser.setSelectedFile(new File((currentSource != null ? currentSource.getFileName().toString() : "viewport") + ".png"));
         chooser.setFileFilter(new FileNameExtensionFilter("PNG image", "png"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
@@ -729,6 +901,168 @@ public final class JTraxxMainWindow extends JFrame {
         }
     }
 
+    private void editWeatherMask() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before editing the weather mask.");
+            return;
+        }
+        WeatherMaskDialog dialog = new WeatherMaskDialog(this, currentDocument.getWeatherMask());
+        if (dialog.showDialog()) {
+            currentDocument.setWeatherMask(dialog.mask());
+            statusLabel.setText("Updated weather mask");
+            viewportPanel.requestFocusInWindow();
+        }
+    }
+
+    private void generateRandomTerrain() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before generating terrain.");
+            return;
+        }
+        RandomTerrainDialog dialog = new RandomTerrainDialog(this);
+        if (dialog.showDialog()) {
+            currentDocument.getTerrain().setRawData(dialog.terrain());
+            statusLabel.setText("Generated random terrain");
+            rerender();
+            viewportPanel.requestFocusInWindow();
+        }
+    }
+
+    private void insertBoxAtLastPick() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before inserting a box.");
+            return;
+        }
+        if (lastTerrainPick == null) {
+            showPlaceholder("Click a terrain cell in the viewport first.");
+            return;
+        }
+        TrackDocument.TrackBox box = new TrackDocument.TrackBox();
+        box.setPosition(new int[] { lastTerrainPick.worldX(), lastTerrainPick.worldY(), lastTerrainPick.altitude() });
+        box.setLength(64);
+        box.setWidth(64);
+        box.setHeight(64);
+        box.setMass(1.0f);
+        box.setType(0);
+        box.setPriority(0);
+        currentDocument.getBoxes().add(box);
+        String key = "box:" + (currentDocument.getBoxes().size() - 1);
+        rebuildSceneBrowser(key);
+        objectsModeButton.setSelected(true);
+        updateModePanelsVisibility();
+        rerender();
+        statusLabel.setText("Inserted box at " + lastTerrainPick.label());
+    }
+
+    private void insertGroundBoxAtLastPick() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before inserting a ground box.");
+            return;
+        }
+        if (lastTerrainPick == null) {
+            showPlaceholder("Click a terrain cell in the viewport first.");
+            return;
+        }
+        TrackDocument.TrackGroundBox groundBox = new TrackDocument.TrackGroundBox();
+        groundBox.setX(lastTerrainPick.gridX());
+        groundBox.setY(lastTerrainPick.gridY());
+        groundBox.setWidth(1);
+        groundBox.setHeight(1);
+        groundBox.setLower(lastTerrainPick.altitude());
+        groundBox.setUpper(Math.min(255, lastTerrainPick.altitude() + 32));
+        groundBox.setFaceTexture(new int[6]);
+        updateGroundBoxDerivedFields(groundBox);
+        currentDocument.getGroundBoxes().add(groundBox);
+        String key = "groundBox:" + (currentDocument.getGroundBoxes().size() - 1);
+        rebuildSceneBrowser(key);
+        groundBoxesModeButton.setSelected(true);
+        updateModePanelsVisibility();
+        rerender();
+        statusLabel.setText("Inserted ground box at " + lastTerrainPick.label());
+    }
+
+    private void paintLastPickWithSelectedTexture() {
+        if (currentDocument == null) {
+            showPlaceholder("Load a track before painting terrain.");
+            return;
+        }
+        if (lastTerrainPick == null) {
+            showPlaceholder("Click a terrain cell in the viewport first.");
+            return;
+        }
+        int textureIndex = selectedPaintTextureIndex();
+        if (textureIndex < 0) {
+            showPlaceholder("Select a texture in the Textures viewer first.");
+            return;
+        }
+        paintTextureArea(lastTerrainPick.gridX(), lastTerrainPick.gridY(), paintWidth(), paintHeight(), textureIndex);
+        texturesModeButton.setSelected(true);
+        rerender();
+        statusLabel.setText("Painted " + lastTerrainPick.label() + " with " + selectedPaintTextureName);
+    }
+
+    private void paintTextureArea(int startX, int startY, int areaWidth, int areaHeight, int textureIndex) {
+        byte[] clr = currentDocument.getTerrain().getClrData();
+        if (clr == null || clr.length < 256 * 256 * 2) {
+            clr = new byte[256 * 256 * 2];
+            currentDocument.getTerrain().setClrData(clr);
+        }
+        for (int y = 0; y < areaHeight; y++) {
+            for (int x = 0; x < areaWidth; x++) {
+                int gridX = startX + x;
+                int gridY = startY + y;
+                if (gridX < 0 || gridX > 255 || gridY < 0 || gridY > 255) {
+                    continue;
+                }
+                int offset = (gridX + gridY * 256) * 2;
+                int previous = Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
+                int next = (previous & 0xF000) | (textureIndex & 0x0FFF);
+                clr[offset] = (byte) (next & 0xFF);
+                clr[offset + 1] = (byte) ((next >>> 8) & 0xFF);
+            }
+        }
+    }
+
+    private void showTextureViewer() {
+        if (currentDocument == null) {
+            showPlaceholder("No track is loaded yet.");
+            return;
+        }
+        TextureViewerDialog dialog = new TextureViewerDialog(this, currentDocument, preferences.artFolder(), selectedPaintTextureName);
+        if (dialog.showDialog()) {
+            selectedPaintTextureName = dialog.appliedTextureName();
+            updatePaintTextureLabel();
+            refreshLabels();
+            rerender();
+            statusLabel.setText("Updated textures");
+            viewportPanel.requestFocusInWindow();
+        }
+    }
+
+    private void showModelViewer() {
+        if (currentDocument == null) {
+            showPlaceholder("No track is loaded yet.");
+            return;
+        }
+        ModelViewerDialog dialog = new ModelViewerDialog(this, currentDocument, preferences.modelsFolder());
+        if (dialog.showDialog()) {
+            refreshLabels();
+            rebuildSceneBrowser(currentSelectedKey());
+            rerender();
+            statusLabel.setText("Updated models");
+            viewportPanel.requestFocusInWindow();
+        }
+    }
+
+    private void showPatternsDialog() {
+        PatternsDialog dialog = new PatternsDialog(this, currentPatternPath != null ? currentPatternPath : defaultPatternPath());
+        dialog.showDialog();
+        if (dialog.currentPath() != null) {
+            currentPatternPath = dialog.currentPath();
+        }
+        viewportPanel.requestFocusInWindow();
+    }
+
     private void showAboutDialog() {
         JPanel panel = new JPanel(new BorderLayout(12, 0));
         panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
@@ -738,13 +1072,10 @@ public final class JTraxxMainWindow extends JFrame {
         }
         panel.add(iconLabel, BorderLayout.WEST);
 
-        JTextArea aboutText = new JTextArea("""
-JTraxx v0.5.5 (Apr 24 2026) by Kmaster
-Inspired by the work of Traxx team
-(c)1997 SoftParts
-(c)2005 Richard Borchard III
-www.mtm2.com
-""");
+        JTextArea aboutText = new JTextArea(String.format(
+                "%s v%s (Apr 24 2026) by Kmaster%nInspired by the work of Traxx team%n(c)1997 SoftParts%n(c)2005 Richard Borchard III%nwww.mtm2.com%n",
+                APP_NAME,
+                APP_VERSION));
         aboutText.setEditable(false);
         aboutText.setOpaque(false);
         aboutText.setFont(UIManager.getFont("Label.font"));
@@ -758,7 +1089,7 @@ www.mtm2.com
         dialog.setResizable(false);
         dialog.setLayout(new BorderLayout(8, 8));
 
-        JPanel content = new JPanel(new GridLayout(1, 2, 10, 0));
+        JPanel content = new JPanel(new GridLayout(1, 3, 10, 0));
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
 
         JPanel viewPanel = new JPanel();
@@ -775,6 +1106,7 @@ www.mtm2.com
         JCheckBox dialogShowModelGrid = new JCheckBox("Model grid", showModelGridCheckBox.isSelected());
         JCheckBox dialogShowGroundBoxGrid = new JCheckBox("Ground box grid", showGroundBoxGridCheckBox.isSelected());
         JCheckBox dialogShowSelectionText = new JCheckBox("Selection text", showSelectionText);
+        JCheckBox dialogShowCrosshair = new JCheckBox("Crosshair", showCrosshair);
         JCheckBox dialogShowWater = new JCheckBox("Water", showWaterCheckBox.isSelected());
         JCheckBox dialogShowBackdrop = new JCheckBox("Backdrop", showBackdrop);
         JCheckBox dialogShowColliderBoxes = new JCheckBox("Collider boxes", showColliderBoxesCheckBox.isSelected());
@@ -830,6 +1162,7 @@ www.mtm2.com
         viewPanel.add(dialogShowModelGrid);
         viewPanel.add(dialogShowGroundBoxGrid);
         viewPanel.add(dialogShowSelectionText);
+        viewPanel.add(dialogShowCrosshair);
         viewPanel.add(dialogShowWater);
         waterStylePanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         viewPanel.add(waterStylePanel);
@@ -876,8 +1209,22 @@ www.mtm2.com
         cameraPanel.add(dialogLockAltitude);
         cameraPanel.add(new JLabel(""));
 
+        JPanel foldersPanel = new JPanel(new GridLayout(0, 3, 6, 6));
+        foldersPanel.setBorder(BorderFactory.createTitledBorder("Folders"));
+        JTextField artFolderField = pathField(preferences.artFolder());
+        JTextField modelsFolderField = pathField(preferences.modelsFolder());
+        JTextField podFolderField = pathField(preferences.podFolder());
+        JTextField sitFolderField = pathField(preferences.sitFolder());
+        JTextField soundFolderField = pathField(preferences.soundFolder());
+        addFolderRow(foldersPanel, "ART", artFolderField);
+        addFolderRow(foldersPanel, "MODELS", modelsFolderField);
+        addFolderRow(foldersPanel, "POD", podFolderField);
+        addFolderRow(foldersPanel, "SIT", sitFolderField);
+        addFolderRow(foldersPanel, "Sound", soundFolderField);
+
         content.add(viewPanel);
         content.add(cameraPanel);
+        content.add(foldersPanel);
         dialog.add(content, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel();
@@ -892,6 +1239,8 @@ www.mtm2.com
             showModelGridCheckBox.setSelected(dialogShowModelGrid.isSelected());
             showGroundBoxGridCheckBox.setSelected(dialogShowGroundBoxGrid.isSelected());
             showSelectionText = dialogShowSelectionText.isSelected();
+            showCrosshair = dialogShowCrosshair.isSelected();
+            viewportPanel.setSelectionOverlayVisible(showCrosshair);
             showWaterCheckBox.setSelected(dialogShowWater.isSelected());
             waterRenderStyle = dialogWaterFlat.isSelected()
                     ? ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID
@@ -909,6 +1258,23 @@ www.mtm2.com
             pitchSpinner.setValue(dialogPitch.getValue());
             lockViewAltitude = dialogLockAltitude.isSelected();
             updateAltitudeLockLabel();
+            preferences = preferencesFromControls(
+                    artFolderField,
+                    modelsFolderField,
+                    podFolderField,
+                    sitFolderField,
+                    soundFolderField);
+            loader = new TrackDocumentLoader(preferences);
+            try {
+                preferences.save();
+                statusLabel.setText("Saved preferences to " + ApplicationPreferences.preferencesPath());
+            } catch (IOException ex) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Preferences were applied but could not be saved:\n" + ex.getMessage(),
+                        "Preferences",
+                        JOptionPane.ERROR_MESSAGE);
+            }
             rerender();
         };
         applyButton.addActionListener(event -> applyChanges.run());
@@ -1014,6 +1380,11 @@ www.mtm2.com
     }
 
     private void onEditorModeChanged() {
+        if (currentEditorMode() == ViewportDefinition.EditorMode.TEXTURES) {
+            paintModeCheckBox.setSelected(true);
+        } else {
+            viewportPanel.setCellOverlay(null, null, null, null);
+        }
         updateModePanelsVisibility();
         rerender();
     }
@@ -1233,6 +1604,510 @@ www.mtm2.com
         statusLabel.setText("Returned to saved location");
     }
 
+    private void handleViewportClick(int frameX, int frameY) {
+        if (currentDocument == null) {
+            return;
+        }
+        ViewportDefinition viewport = createCurrentViewport();
+        PickResult scenePick = pickSceneItem(viewport, frameX, frameY);
+        if (scenePick != null) {
+            selectSceneItemByKey(scenePick.selectionKey());
+            currentPickOverlay = new PickOverlay(frameX, frameY, scenePick.label());
+            viewportPanel.setSelectionOverlay(frameX, frameY, scenePick.label());
+            statusLabel.setText("Selected " + scenePick.label());
+            return;
+        }
+
+        TerrainPick terrainPick = pickTerrain(viewport, frameX, frameY);
+            if (terrainPick != null) {
+            lastTerrainPick = terrainPick;
+            currentPickOverlay = new PickOverlay(frameX, frameY, terrainPick.label());
+            viewportPanel.setSelectionOverlay(frameX, frameY, terrainPick.label());
+            statusLabel.setText(terrainPick.status());
+            if (currentEditorMode() == ViewportDefinition.EditorMode.COURSE) {
+                addCoursePick(terrainPick);
+                return;
+            }
+            if (currentEditorMode() == ViewportDefinition.EditorMode.TEXTURES) {
+                if (paintModeCheckBox.isSelected()) {
+                    paintLastPickWithSelectedTexture();
+                }
+                return;
+            }
+            if (currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES) {
+                selectGroundBoxAtCell(terrainPick.gridX(), terrainPick.gridY());
+            }
+        }
+    }
+
+    private void handleViewportHover(int frameX, int frameY) {
+        if (currentDocument == null || frameX < 0 || frameY < 0
+                || currentEditorMode() != ViewportDefinition.EditorMode.TEXTURES
+                || !paintModeCheckBox.isSelected()) {
+            viewportPanel.setCellOverlay(null, null, null, null);
+            return;
+        }
+        ViewportDefinition viewport = createCurrentViewport();
+        TerrainPick pick = pickTerrain(viewport, frameX, frameY);
+        if (pick == null) {
+            viewportPanel.setCellOverlay(null, null, null, null);
+            return;
+        }
+        lastTerrainPick = pick;
+        int[][] red = projectPaintArea(viewport, pick.gridX(), pick.gridY(), paintWidth(), paintHeight(), true);
+        int[][] purple = projectPaintArea(viewport, pick.gridX(), pick.gridY(), paintWidth(), paintHeight(), false);
+        if (red != null && purple != null) {
+            viewportPanel.setCellOverlay(red[0], red[1], purple[0], purple[1]);
+        }
+    }
+
+    private void showViewportPopup(int frameX, int frameY, int panelX, int panelY) {
+        if (currentDocument == null) {
+            return;
+        }
+        ViewportDefinition viewport = createCurrentViewport();
+        TerrainPick pick = pickTerrain(viewport, frameX, frameY);
+        if (pick != null) {
+            lastTerrainPick = pick;
+        }
+        if (currentEditorMode() == ViewportDefinition.EditorMode.TEXTURES) {
+            showTextureContextMenu(panelX, panelY);
+        } else if (currentEditorMode() == ViewportDefinition.EditorMode.OBJECTS) {
+            if (pick == null) {
+                showPlaceholder("Right-click a terrain cell to insert a box.");
+                return;
+            }
+            insertBoxAtLastPick();
+        } else if (currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES) {
+            if (pick == null) {
+                showPlaceholder("Right-click a terrain cell to insert a ground box.");
+                return;
+            }
+            insertGroundBoxAtLastPick();
+        }
+    }
+
+    private void showTextureContextMenu(int panelX, int panelY) {
+        JPopupMenu menu = new JPopupMenu();
+        menu.add(menuItem("Rotate 90 deg", event -> rotateTextureArea(false)));
+        menu.add(menuItem("Mirror", event -> mirrorTextureArea(false)));
+        menu.addSeparator();
+        menu.add(menuItem("Rotate Area 90 deg", event -> rotateTextureArea(true)));
+        menu.add(menuItem("Mirror Area", event -> mirrorTextureArea(true)));
+        menu.add(menuItem("Copy Area", event -> copyTextureArea()));
+        JMenuItem paste = menuItem("Paste Area", event -> pasteTextureArea());
+        paste.setEnabled(textureAreaClipboard != null);
+        menu.add(paste);
+        menu.addSeparator();
+        menu.add(menuItem("Select", event -> selectTextureFromPick()));
+        menu.add(menuItem("Replace", event -> replaceTextureArea()));
+        menu.addSeparator();
+        menu.add(menuItem("Display Textures Box", event -> showTextureViewer()));
+        menu.add(menuItem("Display Patterns Box", event -> showPatternsDialog()));
+        menu.show(viewportPanel, panelX, panelY);
+    }
+
+    private PickResult pickSceneItem(ViewportDefinition viewport, int frameX, int frameY) {
+        PickResult best = null;
+        if (currentEditorMode() == ViewportDefinition.EditorMode.OBJECTS || currentEditorMode() == ViewportDefinition.EditorMode.FULL) {
+            for (int i = 0; i < currentDocument.getBoxes().size(); i++) {
+                int[] position = currentDocument.getBoxes().get(i).getPosition();
+                best = nearerPick(best, projectPick(viewport, "box:" + i, "Box #" + i, position, frameX, frameY));
+            }
+            for (int i = 0; i < currentDocument.getTrucks().size(); i++) {
+                int[] position = currentDocument.getTrucks().get(i).getPosition();
+                best = nearerPick(best, projectPick(viewport, "truck:" + i, "Truck #" + i, position, frameX, frameY));
+            }
+        }
+        if (currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES || currentEditorMode() == ViewportDefinition.EditorMode.FULL) {
+            for (int i = 0; i < currentDocument.getGroundBoxes().size(); i++) {
+                TrackDocument.TrackGroundBox groundBox = currentDocument.getGroundBoxes().get(i);
+                int[] position = new int[] { groundBox.getMidX(), groundBox.getMidY(), groundBox.getMidZ() };
+                best = nearerPick(best, projectPick(viewport, "groundBox:" + i, "Ground Box #" + i, position, frameX, frameY));
+            }
+        }
+        return best != null && best.distanceSquared() <= 18 * 18 ? best : null;
+    }
+
+    private PickResult projectPick(ViewportDefinition viewport, String key, String label, int[] position, int frameX, int frameY) {
+        if (position == null || position.length < 3) {
+            return null;
+        }
+        int[] projected = viewport.projectionMode() == ViewportDefinition.ProjectionMode.TOP_DOWN
+                ? projectTopDown(viewport, position[0], position[1])
+                : projectPerspective(viewport, position[0], position[1], position[2]);
+        if (projected == null) {
+            return null;
+        }
+        int dx = projected[0] - frameX;
+        int dy = projected[1] - frameY;
+        return new PickResult(key, label, dx * dx + dy * dy);
+    }
+
+    private PickResult nearerPick(PickResult current, PickResult candidate) {
+        if (candidate == null) {
+            return current;
+        }
+        return current == null || candidate.distanceSquared() < current.distanceSquared() ? candidate : current;
+    }
+
+    private TerrainPick pickTerrain(ViewportDefinition viewport, int frameX, int frameY) {
+        int worldX;
+        int worldY;
+        if (viewport.projectionMode() == ViewportDefinition.ProjectionMode.TOP_DOWN) {
+            int halfWidth = viewport.visibleWorldWidth() / 2;
+            int halfHeight = viewport.visibleWorldHeight() / 2;
+            int minWorldX = viewport.centerWorldX() - halfWidth;
+            int maxWorldX = viewport.centerWorldX() + halfWidth;
+            int minWorldY = viewport.centerWorldY() - halfHeight;
+            int maxWorldY = viewport.centerWorldY() + halfHeight;
+            worldX = minWorldX + Math.round((frameX / (float) Math.max(1, viewport.width() - 1)) * (maxWorldX - minWorldX));
+            worldY = maxWorldY - Math.round((frameY / (float) Math.max(1, viewport.height() - 1)) * (maxWorldY - minWorldY));
+        } else {
+            int[] ground = perspectiveGroundIntersection(viewport, frameX, frameY);
+            if (ground == null) {
+                return null;
+            }
+            worldX = ground[0];
+            worldY = ground[1];
+        }
+        int gridX = clampInt(worldX / ViewportDefinition.GRID_CELL_SIZE, 0, 255);
+        int gridY = clampInt(worldY / ViewportDefinition.GRID_CELL_SIZE, 0, 255);
+        int index = gridX + gridY * 256;
+        int altitude = currentDocument.getTerrain().getRawData() != null
+                ? Byte.toUnsignedInt(currentDocument.getTerrain().getRawData()[index])
+                : 0;
+        int textureIndex = -1;
+        byte[] clr = currentDocument.getTerrain().getClrData();
+        if (clr != null && index * 2 + 1 < clr.length) {
+            textureIndex = (Byte.toUnsignedInt(clr[index * 2]) | (Byte.toUnsignedInt(clr[index * 2 + 1]) << 8)) & 0x0FFF;
+        }
+        String textureName = textureIndex >= 0 && textureIndex < currentDocument.getTextures().size()
+                ? Objects.toString(currentDocument.getTextures().get(textureIndex).getName(), "<unnamed>")
+                : "<none>";
+        String label = "Cell " + gridX + "," + gridY;
+        String status = label + " height=" + altitude + " texture=" + textureName
+                + (textureIndex >= 0 ? " (" + textureIndex + ")" : "");
+        return new TerrainPick(
+                gridX,
+                gridY,
+                gridX * ViewportDefinition.GRID_CELL_SIZE + ViewportDefinition.GRID_CELL_SIZE / 2,
+                gridY * ViewportDefinition.GRID_CELL_SIZE + ViewportDefinition.GRID_CELL_SIZE / 2,
+                altitude,
+                textureIndex,
+                label,
+                status);
+    }
+
+    private int[] projectTopDown(ViewportDefinition viewport, int worldX, int worldY) {
+        int minWorldX = viewport.centerWorldX() - viewport.visibleWorldWidth() / 2;
+        int maxWorldX = viewport.centerWorldX() + viewport.visibleWorldWidth() / 2;
+        int minWorldY = viewport.centerWorldY() - viewport.visibleWorldHeight() / 2;
+        int maxWorldY = viewport.centerWorldY() + viewport.visibleWorldHeight() / 2;
+        int x = Math.round(((worldX - minWorldX) / (float) Math.max(1, maxWorldX - minWorldX)) * (viewport.width() - 1));
+        int y = Math.round(((maxWorldY - worldY) / (float) Math.max(1, maxWorldY - minWorldY)) * (viewport.height() - 1));
+        return new int[] { x, y };
+    }
+
+    private int[] projectPerspective(ViewportDefinition viewport, int worldX, int worldY, int worldZ) {
+        double yaw = Math.toRadians(viewport.yawDegrees());
+        double pitch = Math.toRadians(viewport.pitchDegrees());
+        double fx = Math.sin(yaw) * Math.cos(pitch);
+        double fy = Math.cos(yaw) * Math.cos(pitch);
+        double fz = Math.sin(pitch);
+        double rx = Math.cos(yaw);
+        double ry = -Math.sin(yaw);
+        double ux = ry * fz;
+        double uy = -rx * fz;
+        double uz = rx * fy - ry * fx;
+        double dx = worldX - viewport.cameraWorldX();
+        double dy = worldY - viewport.cameraWorldY();
+        double dz = worldZ - viewport.cameraWorldZ();
+        double cameraX = dx * rx + dy * ry;
+        double cameraY = dx * ux + dy * uy + dz * uz;
+        double cameraZ = dx * fx + dy * fy + dz * fz;
+        if (cameraZ <= 4 || cameraZ > viewport.farClipWorld()) {
+            return null;
+        }
+        double focal = (viewport.width() / 2.0) / Math.tan(Math.toRadians(viewport.fovDegrees() / 2.0));
+        return new int[] {
+            (int) Math.round((viewport.width() / 2.0) + (cameraX * focal / cameraZ)),
+            (int) Math.round((viewport.height() / 2.0) - (cameraY * focal / cameraZ))
+        };
+    }
+
+    private int[] perspectiveGroundIntersection(ViewportDefinition viewport, int frameX, int frameY) {
+        double yaw = Math.toRadians(viewport.yawDegrees());
+        double pitch = Math.toRadians(viewport.pitchDegrees());
+        double fx = Math.sin(yaw) * Math.cos(pitch);
+        double fy = Math.cos(yaw) * Math.cos(pitch);
+        double fz = Math.sin(pitch);
+        double rx = Math.cos(yaw);
+        double ry = -Math.sin(yaw);
+        double ux = ry * fz;
+        double uy = -rx * fz;
+        double uz = rx * fy - ry * fx;
+        double focal = (viewport.width() / 2.0) / Math.tan(Math.toRadians(viewport.fovDegrees() / 2.0));
+        double cameraX = (frameX - viewport.width() / 2.0) / focal;
+        double cameraY = -(frameY - viewport.height() / 2.0) / focal;
+        double dirX = rx * cameraX + ux * cameraY + fx;
+        double dirY = ry * cameraX + uy * cameraY + fy;
+        double dirZ = uz * cameraY + fz;
+        if (Math.abs(dirZ) < 0.0001) {
+            return null;
+        }
+        double t = -viewport.cameraWorldZ() / dirZ;
+        if (t <= 0) {
+            return null;
+        }
+        int worldX = clampInt((int) Math.round(viewport.cameraWorldX() + dirX * t), 0, ViewportDefinition.TRACK_WORLD_SIZE - 1);
+        int worldY = clampInt((int) Math.round(viewport.cameraWorldY() + dirY * t), 0, ViewportDefinition.TRACK_WORLD_SIZE - 1);
+        return new int[] { worldX, worldY };
+    }
+
+    private void selectGroundBoxAtCell(int gridX, int gridY) {
+        for (int i = 0; i < currentDocument.getGroundBoxes().size(); i++) {
+            TrackDocument.TrackGroundBox box = currentDocument.getGroundBoxes().get(i);
+            if (gridX >= box.getX() && gridX < box.getX() + box.getWidth()
+                    && gridY >= box.getY() && gridY < box.getY() + box.getHeight()) {
+                selectSceneItemByKey("groundBox:" + i);
+                return;
+            }
+        }
+    }
+
+    private int[][] projectPaintArea(
+            ViewportDefinition viewport,
+            int gridX,
+            int gridY,
+            int areaWidth,
+            int areaHeight,
+            boolean followTerrain) {
+        int x0 = clampInt(gridX, 0, 255) * ViewportDefinition.GRID_CELL_SIZE;
+        int y0 = clampInt(gridY, 0, 255) * ViewportDefinition.GRID_CELL_SIZE;
+        int x1 = clampInt(gridX + areaWidth, 0, 256) * ViewportDefinition.GRID_CELL_SIZE;
+        int y1 = clampInt(gridY + areaHeight, 0, 256) * ViewportDefinition.GRID_CELL_SIZE;
+        int flatHeight = terrainRenderHeight(gridX, gridY);
+        int[][] world = {
+            { x0, y0, followTerrain ? terrainRenderHeight(gridX, gridY) : flatHeight },
+            { x1, y0, followTerrain ? terrainRenderHeight(gridX + areaWidth - 1, gridY) : flatHeight },
+            { x1, y1, followTerrain ? terrainRenderHeight(gridX + areaWidth - 1, gridY + areaHeight - 1) : flatHeight },
+            { x0, y1, followTerrain ? terrainRenderHeight(gridX, gridY + areaHeight - 1) : flatHeight }
+        };
+        int[] xs = new int[4];
+        int[] ys = new int[4];
+        for (int i = 0; i < world.length; i++) {
+            int[] projected = viewport.projectionMode() == ViewportDefinition.ProjectionMode.TOP_DOWN
+                    ? projectTopDown(viewport, world[i][0], world[i][1])
+                    : projectPerspective(viewport, world[i][0], world[i][1], world[i][2]);
+            if (projected == null) {
+                return null;
+            }
+            xs[i] = projected[0];
+            ys[i] = projected[1];
+        }
+        return new int[][] { xs, ys };
+    }
+
+    private int terrainHeight(int gridX, int gridY) {
+        byte[] raw = currentDocument.getTerrain().getRawData();
+        if (raw == null) {
+            return 0;
+        }
+        int x = clampInt(gridX, 0, 255);
+        int y = clampInt(gridY, 0, 255);
+        return Byte.toUnsignedInt(raw[x + y * 256]);
+    }
+
+    private int terrainRenderHeight(int gridX, int gridY) {
+        return terrainHeight(gridX, gridY) * 3;
+    }
+
+    private void rotateTextureArea(boolean area) {
+        transformTextureArea(area ? paintWidth() : 1, area ? paintHeight() : 1, true);
+    }
+
+    private void mirrorTextureArea(boolean area) {
+        transformTextureArea(area ? paintWidth() : 1, area ? paintHeight() : 1, false);
+    }
+
+    private void transformTextureArea(int areaWidth, int areaHeight, boolean rotate) {
+        if (lastTerrainPick == null || currentDocument == null) {
+            return;
+        }
+        forEachPaintCell(lastTerrainPick.gridX(), lastTerrainPick.gridY(), areaWidth, areaHeight, (gridX, gridY) -> {
+            int value = terrainTextureWord(gridX, gridY);
+            if (rotate) {
+                int rotation = ((value & 0xC000) >>> 14) + 1;
+                value = (value & 0x3FFF) | ((rotation & 0x03) << 14);
+            } else {
+                value ^= 0x2000;
+            }
+            setTerrainTextureWord(gridX, gridY, value);
+        });
+        rerender();
+    }
+
+    private void copyTextureArea() {
+        if (lastTerrainPick == null || currentDocument == null) {
+            return;
+        }
+        textureAreaClipboardWidth = paintWidth();
+        textureAreaClipboardHeight = paintHeight();
+        textureAreaClipboard = new int[textureAreaClipboardWidth * textureAreaClipboardHeight];
+        for (int y = 0; y < textureAreaClipboardHeight; y++) {
+            for (int x = 0; x < textureAreaClipboardWidth; x++) {
+                textureAreaClipboard[x + y * textureAreaClipboardWidth] =
+                        terrainTextureWord(lastTerrainPick.gridX() + x, lastTerrainPick.gridY() + y);
+            }
+        }
+        statusLabel.setText("Copied texture area " + textureAreaClipboardWidth + "x" + textureAreaClipboardHeight);
+    }
+
+    private void pasteTextureArea() {
+        if (lastTerrainPick == null || textureAreaClipboard == null) {
+            return;
+        }
+        for (int y = 0; y < textureAreaClipboardHeight; y++) {
+            for (int x = 0; x < textureAreaClipboardWidth; x++) {
+                setTerrainTextureWord(
+                        lastTerrainPick.gridX() + x,
+                        lastTerrainPick.gridY() + y,
+                        textureAreaClipboard[x + y * textureAreaClipboardWidth]);
+            }
+        }
+        rerender();
+        statusLabel.setText("Pasted texture area");
+    }
+
+    private void selectTextureFromPick() {
+        if (lastTerrainPick == null || lastTerrainPick.textureIndex() < 0
+                || lastTerrainPick.textureIndex() >= currentDocument.getTextures().size()) {
+            return;
+        }
+        selectedPaintTextureName = currentDocument.getTextures().get(lastTerrainPick.textureIndex()).getName();
+        updatePaintTextureLabel();
+        statusLabel.setText("Selected texture " + selectedPaintTextureName);
+    }
+
+    private void replaceTextureArea() {
+        int textureIndex = selectedPaintTextureIndex();
+        if (lastTerrainPick == null || textureIndex < 0) {
+            showPlaceholder("Select a paint texture first.");
+            return;
+        }
+        paintTextureArea(lastTerrainPick.gridX(), lastTerrainPick.gridY(), paintWidth(), paintHeight(), textureIndex);
+        rerender();
+        statusLabel.setText("Replaced area with " + selectedPaintTextureName);
+    }
+
+    private int terrainTextureWord(int gridX, int gridY) {
+        byte[] clr = ensureClrData();
+        int x = clampInt(gridX, 0, 255);
+        int y = clampInt(gridY, 0, 255);
+        int offset = (x + y * 256) * 2;
+        return Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
+    }
+
+    private void setTerrainTextureWord(int gridX, int gridY, int value) {
+        byte[] clr = ensureClrData();
+        if (gridX < 0 || gridX > 255 || gridY < 0 || gridY > 255) {
+            return;
+        }
+        int offset = (gridX + gridY * 256) * 2;
+        clr[offset] = (byte) (value & 0xFF);
+        clr[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+    }
+
+    private byte[] ensureClrData() {
+        byte[] clr = currentDocument.getTerrain().getClrData();
+        if (clr == null || clr.length < 256 * 256 * 2) {
+            clr = new byte[256 * 256 * 2];
+            currentDocument.getTerrain().setClrData(clr);
+        }
+        return clr;
+    }
+
+    private void forEachPaintCell(int startX, int startY, int areaWidth, int areaHeight, CellConsumer consumer) {
+        for (int y = 0; y < areaHeight; y++) {
+            for (int x = 0; x < areaWidth; x++) {
+                int gridX = startX + x;
+                int gridY = startY + y;
+                if (gridX >= 0 && gridX <= 255 && gridY >= 0 && gridY <= 255) {
+                    consumer.accept(gridX, gridY);
+                }
+            }
+        }
+    }
+
+    private void addCoursePick(TerrainPick pick) {
+        if (pendingCourseStartPick == null) {
+            pendingCourseStartPick = pick;
+            statusLabel.setText("Course start set at " + pick.label() + "; click an end cell");
+            return;
+        }
+        TrackDocument.TrackCourse course = activeCourseForEditing();
+        TrackDocument.TrackCourseSegment segment = new TrackDocument.TrackCourseSegment();
+        segment.setStart(new int[] {
+            pendingCourseStartPick.worldX(),
+            pendingCourseStartPick.worldY(),
+            pendingCourseStartPick.altitude()
+        });
+        segment.setEnd(new int[] { pick.worldX(), pick.worldY(), pick.altitude() });
+        segment.setSpeedLimit(60);
+        segment.setTrackWidth(6);
+        course.getSegments().add(segment);
+        pendingCourseStartPick = null;
+        rebuildCoursePanel();
+        rerender();
+        statusLabel.setText("Added course segment ending at " + pick.label());
+    }
+
+    private TrackDocument.TrackCourse activeCourseForEditing() {
+        if (selectedCourseIndex <= 0) {
+            return currentDocument.getPrimaryCourse();
+        }
+        int extIndex = selectedCourseIndex - 1;
+        while (currentDocument.getExtendedCourses().size() <= extIndex) {
+            currentDocument.getExtendedCourses().add(new TrackDocument.TrackCourse());
+        }
+        return currentDocument.getExtendedCourses().get(extIndex);
+    }
+
+    private void applyPickOverlay() {
+        if (currentPickOverlay == null) {
+            viewportPanel.setSelectionOverlay(null, null, null);
+        } else {
+            viewportPanel.setSelectionOverlay(currentPickOverlay.frameX(), currentPickOverlay.frameY(), currentPickOverlay.label());
+        }
+    }
+
+    private int paintWidth() {
+        return ((Number) paintWidthSpinner.getValue()).intValue();
+    }
+
+    private int paintHeight() {
+        return ((Number) paintHeightSpinner.getValue()).intValue();
+    }
+
+    private int selectedPaintTextureIndex() {
+        if (selectedPaintTextureName == null || selectedPaintTextureName.isBlank()) {
+            return -1;
+        }
+        String selected = selectedPaintTextureName.trim().toUpperCase(Locale.ROOT);
+        for (int i = 0; i < currentDocument.getTextures().size(); i++) {
+            String name = currentDocument.getTextures().get(i).getName();
+            if (name != null && name.trim().toUpperCase(Locale.ROOT).equals(selected)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void updatePaintTextureLabel() {
+        paintTextureLabel.setText("Texture: " + (selectedPaintTextureName != null ? selectedPaintTextureName : "<none>"));
+    }
+
     private void rerender() {
         if (currentDocument == null) {
             viewportPanel.setEmptyMessage("Open a POD or TXX file to begin.");
@@ -1247,7 +2122,8 @@ www.mtm2.com
             viewportPanel.setFrame(frame);
             miniMapPanel.setFrame(createMiniMapFrame());
             updateMiniMapMarker();
-            viewportPanel.setSelectionOverlay(null, null, null);
+            viewportPanel.setCellOverlay(null, null, null, null);
+            applyPickOverlay();
             updateCameraLocationLabel();
             statusLabel.setText("Viewport updated");
         } catch (Exception ex) {
@@ -1765,13 +2641,17 @@ www.mtm2.com
             groundBox.setHeight(height);
             groundBox.setLower(lower);
             groundBox.setUpper(upper);
-            groundBox.setMidX(x + width / 2);
-            groundBox.setMidY(y + height / 2);
-            groundBox.setMidZ((lower + upper) / 2);
+            updateGroundBoxDerivedFields(groundBox);
             applyObjectChanges(selected.key(), "Updated ground box properties");
         });
         panel.add(apply, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private static void updateGroundBoxDerivedFields(TrackDocument.TrackGroundBox groundBox) {
+        groundBox.setMidX((groundBox.getX() << 6) + (groundBox.getWidth() << 5));
+        groundBox.setMidY((groundBox.getY() << 6) + (groundBox.getHeight() << 5));
+        groundBox.setMidZ((groundBox.getLower() + groundBox.getUpper()) / 2);
     }
 
     private void applyObjectChanges(String selectionKey, String statusMessage) {
@@ -1851,6 +2731,106 @@ www.mtm2.com
     private static void addFormRow(JPanel form, String label, JComponent component) {
         form.add(new JLabel(label));
         form.add(component);
+    }
+
+    private void addFolderRow(JPanel form, String label, JTextField field) {
+        JButton browse = new JButton("Browse...");
+        browse.addActionListener(event -> browseForFolder(field));
+        form.add(new JLabel(label));
+        form.add(field);
+        form.add(browse);
+    }
+
+    private void browseForFolder(JTextField field) {
+        JFileChooser chooser = new JFileChooser(folderOrNull(pathFromField(field)));
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setAcceptAllFileFilterUsed(false);
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            field.setText(chooser.getSelectedFile().toPath().toString());
+        }
+    }
+
+    private static JTextField pathField(Path path) {
+        JTextField field = new JTextField(path != null ? path.toString() : "");
+        field.setColumns(20);
+        return field;
+    }
+
+    private static File folderOrNull(Path path) {
+        return path != null ? path.toFile() : null;
+    }
+
+    private static Path pathFromField(JTextField field) {
+        String value = field.getText();
+        return value == null || value.isBlank() ? null : Path.of(value.strip());
+    }
+
+    private static Path defaultPatternPath() {
+        Path local = Path.of("Patterns.txp");
+        if (java.nio.file.Files.isRegularFile(local)) {
+            return local;
+        }
+        Path parent = Path.of("..", "Patterns.txp");
+        return java.nio.file.Files.isRegularFile(parent) ? parent : null;
+    }
+
+    private ApplicationPreferences preferencesFromControls(
+            JTextField artFolderField,
+            JTextField modelsFolderField,
+            JTextField podFolderField,
+            JTextField sitFolderField,
+            JTextField soundFolderField) {
+        return new ApplicationPreferences(
+                pathFromField(artFolderField),
+                pathFromField(modelsFolderField),
+                pathFromField(podFolderField),
+                pathFromField(sitFolderField),
+                pathFromField(soundFolderField),
+                zoomSlider.getValue(),
+                showCoursesCheckBox.isSelected(),
+                showObjectsCheckBox.isSelected(),
+                showGroundBoxesCheckBox.isSelected(),
+                showModelGridCheckBox.isSelected(),
+                showGroundBoxGridCheckBox.isSelected(),
+                showSelectionText,
+                showCrosshair,
+                showWaterCheckBox.isSelected(),
+                showBackdrop,
+                showColliderBoxesCheckBox.isSelected(),
+                waterRenderStyle,
+                displayGamma,
+                terrainGridExtentMode,
+                ((Number) cameraXSpinner.getValue()).intValue(),
+                ((Number) cameraYSpinner.getValue()).intValue(),
+                ((Number) cameraZSpinner.getValue()).intValue(),
+                ((Number) yawSpinner.getValue()).doubleValue(),
+                ((Number) pitchSpinner.getValue()).doubleValue(),
+                lockViewAltitude);
+    }
+
+    private void applyPreferencesToControls() {
+        zoomSlider.setValue(clampInt(preferences.zoomPercent(), zoomSlider.getMinimum(), zoomSlider.getMaximum()));
+        showCoursesCheckBox.setSelected(preferences.showCourses());
+        showObjectsCheckBox.setSelected(preferences.showObjects());
+        showGroundBoxesCheckBox.setSelected(preferences.showGroundBoxes());
+        showModelGridCheckBox.setSelected(preferences.showModelGrid());
+        showGroundBoxGridCheckBox.setSelected(preferences.showGroundBoxGrid());
+        showSelectionText = preferences.showSelectionText();
+        showCrosshair = preferences.showCrosshair();
+        viewportPanel.setSelectionOverlayVisible(showCrosshair);
+        showWaterCheckBox.setSelected(preferences.showWater());
+        showBackdrop = preferences.showBackdrop();
+        showColliderBoxesCheckBox.setSelected(preferences.showColliderBoxes());
+        waterRenderStyle = preferences.waterRenderStyle();
+        displayGamma = clamp(preferences.displayGamma(), 0.5f, 2.0f);
+        terrainGridExtentMode = preferences.terrainGridExtentMode();
+        cameraXSpinner.setValue(clampInt(preferences.cameraX(), 0, ViewportDefinition.TRACK_WORLD_SIZE));
+        cameraYSpinner.setValue(clampInt(preferences.cameraY(), 0, ViewportDefinition.TRACK_WORLD_SIZE));
+        cameraZSpinner.setValue(clampInt(preferences.cameraZ(), 64, 8192));
+        yawSpinner.setValue(clampDouble(preferences.yawDegrees(), -360.0, 360.0));
+        pitchSpinner.setValue(clampDouble(preferences.pitchDegrees(), -89.0, 10.0));
+        lockViewAltitude = preferences.lockViewAltitude();
+        updateAltitudeLockLabel();
     }
 
     private static JSpinner integerSpinner(int value, int min, int max, int step) {
@@ -1951,5 +2931,27 @@ www.mtm2.com
     }
 
     private record LoadingProgress(String message, int percent) {
+    }
+
+    private record PickOverlay(int frameX, int frameY, String label) {
+    }
+
+    private record PickResult(String selectionKey, String label, int distanceSquared) {
+    }
+
+    private record TerrainPick(
+            int gridX,
+            int gridY,
+            int worldX,
+            int worldY,
+            int altitude,
+            int textureIndex,
+            String label,
+            String status) {
+    }
+
+    @FunctionalInterface
+    private interface CellConsumer {
+        void accept(int gridX, int gridY);
     }
 }

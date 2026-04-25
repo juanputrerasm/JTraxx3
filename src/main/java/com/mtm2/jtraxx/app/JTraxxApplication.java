@@ -1,6 +1,13 @@
 package com.mtm2.jtraxx.app;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.io.pod.PodArchiveTool;
+import com.mtm2.jtraxx.io.pod.PodAssetExtractor;
+import com.mtm2.jtraxx.io.pod.PodTrackExporter;
+import com.mtm2.jtraxx.io.txp.TexturePattern;
+import com.mtm2.jtraxx.io.txp.TexturePatternFile;
+import com.mtm2.jtraxx.io.txp.TexturePatternFileCodec;
+import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
@@ -33,6 +40,62 @@ public final class JTraxxApplication {
             }
             if ("--ui".equalsIgnoreCase(args[0])) {
                 JTraxxMainWindow.launch(args.length > 1 ? Path.of(args[1]) : null);
+                return;
+            }
+            if ("--extract-assets".equalsIgnoreCase(args[0])) {
+                if (args.length < 3) {
+                    throw new IllegalArgumentException("Usage: --extract-assets <track.pod> <outputFolder>");
+                }
+                PodAssetExtractor.ExtractionResult result = new PodAssetExtractor()
+                        .extractModelsAndArt(Path.of(args[1]), Path.of(args[2]));
+                System.out.println("Extracted " + result.extractedEntries() + " ART/MODELS entries to "
+                        + result.outputFolder());
+                System.out.println("Skipped " + result.skippedEntries() + " entries; wrote "
+                        + result.bytesWritten() + " bytes");
+                return;
+            }
+            if ("--list-pod".equalsIgnoreCase(args[0])) {
+                if (args.length < 2) {
+                    throw new IllegalArgumentException("Usage: --list-pod <archive.pod>");
+                }
+                PodArchiveTool.PodListing listing = new PodArchiveTool().list(Path.of(args[1]));
+                System.out.println("Comment: " + listing.comment());
+                System.out.println("Entries: " + listing.entries().size() + ", bytes=" + listing.totalBytes());
+                for (PodArchiveTool.ListingEntry entry : listing.entries()) {
+                    System.out.println(entry.name() + "\t" + entry.length() + "\t@" + entry.offset());
+                }
+                return;
+            }
+            if ("--inspect-patterns".equalsIgnoreCase(args[0])) {
+                if (args.length < 2) {
+                    throw new IllegalArgumentException("Usage: --inspect-patterns <patterns.txp>");
+                }
+                TexturePatternFile patternFile = new TexturePatternFileCodec().read(Path.of(args[1]));
+                System.out.println("Patterns: " + patternFile.getPatterns().size());
+                for (int i = 0; i < Math.min(5, patternFile.getPatterns().size()); i++) {
+                    TexturePattern pattern = patternFile.getPatterns().get(i);
+                    System.out.println("#" + i + " " + pattern.getName() + " "
+                            + pattern.getWidth() + "x" + pattern.getHeight()
+                            + ", textures=" + pattern.getTextureNames().size());
+                }
+                return;
+            }
+            if ("--save-txx".equalsIgnoreCase(args[0])) {
+                if (args.length < 3) {
+                    throw new IllegalArgumentException("Usage: --save-txx <source.pod|source.txx|source.sit> <output.txx>");
+                }
+                TrackDocument document = TRACK_LOADER.load(Path.of(args[1]), 0);
+                new TxxTrackWriter().write(document, Path.of(args[2]));
+                System.out.println("Wrote " + args[2]);
+                return;
+            }
+            if ("--write-pod".equalsIgnoreCase(args[0])) {
+                if (args.length < 3) {
+                    throw new IllegalArgumentException("Usage: --write-pod <source.pod|source.txx|source.sit> <output.pod>");
+                }
+                TrackDocument document = TRACK_LOADER.load(Path.of(args[1]), 0);
+                new PodTrackExporter().write(document, Path.of(args[2]));
+                System.out.println("Wrote " + args[2]);
                 return;
             }
             CommandLineOptions options = CommandLineOptions.parse(args);
@@ -79,6 +142,16 @@ public final class JTraxxApplication {
                   --fov <degrees>     Perspective field of view
                   --far <world>       Perspective far clip
                   --show-grid         Draw grid lines over the preview
+                  --extract-assets <track.pod> <outputFolder>
+                                      Extract ART and MODELS entries from a POD archive
+                  --list-pod <archive.pod>
+                                      List embedded POD entries
+                  --inspect-patterns <patterns.txp>
+                                      Print a summary of a Traxx pattern file
+                  --save-txx <source> <output.txx>
+                                      Load a track and write a Traxx working file
+                  --write-pod <source> <output.pod>
+                                      Load a track and write a POD with one embedded SIT
                 """);
     }
 

@@ -1,0 +1,207 @@
+# Missing Features Restoration Plan
+
+This plan is written so another agent can resume the JTraxx3 migration without
+needing the full conversation history. Treat the original C++ Traxx sources in
+the repository root as the behavior reference, especially `TraxxView*.cpp`,
+`TraxxTexturesDlg.cpp`, `TraxxPatternsDlg.cpp`, `TraxxComponentsDlg.cpp`,
+`TrackPOD*.h`, and the option dialogs.
+
+## Working Rules
+
+1. Preserve the package boundaries in `docs/target-architecture.md`.
+2. Prefer small vertical slices that compile and can be smoke-tested.
+3. Keep file-format code in `io.*`, mutable editing state in `editor`, and Swing
+   details in `ui`.
+4. Every restored feature should name its C++ reference files in comments or docs
+   when behavior is non-obvious.
+5. Add smoke commands or manual test notes to this document as features land.
+
+## Phase 1: Persistence and Asset Paths
+
+- Store preferences in a portable JSON file.
+  - Location: `%APPDATA%/JTraxx/preferences.json` on Windows, otherwise
+    `~/.jtraxx/preferences.json`.
+  - Data: ART, MODELS, POD, SIT, sound folders plus view/navigation defaults.
+  - Wire the Preferences dialog to load at startup, save on Apply/OK, and use the
+    saved folders as file chooser defaults.
+- Use saved ART and MODELS folders when hydrating external assets for TXX files.
+- Add a visible status or warning when companion assets are missing.
+
+Current first slice: JSON-backed `ApplicationPreferences` plus UI and TXX loader
+integration.
+
+## Phase 2: Extract Models and Art
+
+- Add POD extraction services in `io.pod` that can export selected or all ART and
+  MODELS entries.
+- Add a Swing command under File or Tools for "Extract Models and Art".
+- Confirm extracted RAW/ACT/BIN assets load back into the TXX hydration path.
+
+## Phase 3: Viewers Needed by Editors
+
+- Rebuild the Texture viewer from `TraxxTexturesDlg.cpp`.
+  - Load, cut, copy, paste, paste composite, animate, purge.
+  - Type selector and grip depth selector.
+  - Selection API for texture editor and ground box editor.
+  - Current first slice: View > Textures opens a modal viewer for terrain/model
+    texture lists with palette preview, load, cut/copy/paste, paste composite,
+    animate reference creation, purge empty, and type/grip-depth editing.
+- Rebuild the Model viewer from model/component code.
+  - Load, cut, complete cut, purge.
+  - Preview, vertex count, polygon count, texture transparency flags.
+  - Selection API for model/object editor.
+  - Current first slice: View > Models opens a modal viewer with wireframe
+    preview, load/decode, cut/copy/paste, complete cut, purge empty, and
+    vertex/polygon/format counts.
+- Rebuild Patterns from `TraxxPatternsDlg.cpp` and `TexturePattern.*`.
+  - Load/save pattern sets, labels, selection, and application to terrain.
+  - Current first slice: View > Patterns opens a TXP viewer/editor with load,
+    save, save-as, label editing, cut/copy/paste, thumbnail preview, autoload
+    flag UI, and selection placeholder. Pattern application to terrain remains
+    blocked on interactive texture-editor selection.
+
+## Phase 4: Interactive Editors
+
+- Introduce an `editor` command model with undo/redo for terrain, texture, model,
+  ground box, and course edits.
+- Add picking to the software renderer:
+  - terrain cell, terrain texture layer, model box, ground box, course segment.
+  - map picked screen point back into world/grid coordinates.
+  - Current first slice: the Swing viewport converts mouse clicks into render
+    frame coordinates. Top-down clicks map exactly to world/grid cells; 3D
+    clicks use camera projection for scene-item selection and a ground-plane ray
+    for terrain-cell picking.
+- Restore point-and-click insert/select/edit flows:
+  - insert models, terrain textures, ground boxes, and courses from the 3D view.
+  - inspect and edit properties for selected entities.
+  - select texture/model from viewer dialogs and apply to the current tool.
+  - Current first slice: clicking in Object/Ground Box modes selects nearby
+    boxes, trucks, and ground boxes in the scene inspector. Clicking terrain
+    records a picked cell. Edit > Insert Box at Pick and Edit > Insert Ground Box
+    at Pick create editable objects at that cell. Textures mode paints clicked
+    cells using the toolbar texture index. Course mode uses two clicks to append
+    a course segment.
+  - Current rework: removed menu/toolbar-driven texture paint flow. Texture mode
+    now has a Traxx-style Paint side panel with Paint Mode, width, height, and
+    selected texture filename. Hovering terrain in Paint Mode draws red
+    terrain-following and purple flat area indicators. Right-clicking the 3D
+    view opens a texture edit menu with single/area rotate, mirror, copy, paste,
+    select, replace, and shortcuts to texture/pattern viewers. Right-clicking in
+    Object or Ground Box mode inserts a default object at the closest terrain
+    cell. Texture status text now prefers texture filenames and keeps mutable
+    numeric indices as metadata only.
+  - Current follow-up: Texture mode enables Paint Mode by default. Hover
+    indicators now project at renderer terrain height, clear after camera/render
+    changes, and wait for the next mouse hover before redrawing. The texture
+    viewer track grid is paged with a vertical slider, and browser previews use
+    sibling ART `.ACT` palettes when present. Crosshair size is reduced and can
+    be toggled from Preferences.
+
+## Phase 5: File Output and Legacy Import
+
+- Implement SIT reading for "Clone TrackEd track".
+  - Current first slice: `.sit` files are accepted by the shared loader and
+    File > Open. The loader handles TrackEd text SIT files that reference
+    LEVELS and DATA folders, including RAW/CLR/LTE terrain, ACT palette,
+    TEX/TTY texture metadata, trucks, boxes, courses, arena metadata, RA0/RA1/CL0
+    ground boxes, and water level. Embedded Traxx-binary SIT payloads are
+    detected but still rejected with a clear message.
+- Implement TXX creation and saving.
+  - First write MTM2-compatible TXX.
+  - Then add MTM1 format option.
+  - Current first slice: MTM2-style V2 TXX writer mirrors the current reader's
+    field order and is exposed as File > Save TXX As plus
+    `--save-txx <source> <output.txx>`. It writes document metadata, component
+    lists, terrain payloads, trucks, ground boxes, sounds, animated texture
+    references, fog map, and sun fields. External ART/MODELS payloads remain
+    referenced by name, matching Traxx working-file behavior.
+- Implement POD export.
+  - Include generated TXX and all referenced assets.
+  - Add embedded POD tools for listing, adding, replacing, deleting, extracting.
+  - Current first slices: read-only POD listing service, `--list-pod` CLI hook,
+    and Write POD export with one embedded SIT containing a Traxx V2 binary
+    payload. Exported PODs can be reopened by JTraxx3. Full resource bundling
+    into separate ART/MODELS/SOUND entries remains pending.
+- Smoke test MTM1 POD support with:
+  - `D:\juegos\Monster Truck Madness\sierra.pod`
+
+## Phase 6: Special and Bitmap Tools
+
+- Restore Palette, Weather mask, Random terrain, and Texture transitions.
+  - Current first slice: Special > Weather Mask edits the nine legacy weather
+    bits with Allow All / Only Clear shortcuts. Special > Random Terrain
+    generates a 256x256 RAW height map with seed, ground level, range, smoothing,
+    and preview. Palette and Texture transitions remain pending.
+- Add terrain bitmap copy/paste using loss-aware conversion between terrain data
+  and images.
+- Add color selection for all editable grids.
+
+## Phase 7: Rendering and Usability
+
+- Profile the software renderer and optimize hot paths.
+- Add configurable navigation and persisted key bindings.
+- Add drag track type support.
+- Improve render lighting and model texture transparency.
+- Replace numeric enum labels with proper names for music tracks, object types,
+  sounds, and related lists.
+
+## Verification Log
+
+- Keep this section updated with commands and manual checks after each slice.
+- 2026-04-25: `mvn -q -DskipTests package` passes after adding JSON-backed
+  preferences and TXX companion asset folder integration.
+- 2026-04-25: No `.pod` or `.txx` smoke fixture was found under `test_files` or
+  `JTraxx3`; runtime import smoke remains pending.
+- 2026-04-25: Added POD ART/MODELS extraction service, File menu command, and
+  `--extract-assets <pod> <outputFolder>` CLI hook. Smoke-created a minimal POD
+  under `JTraxx3/target/extractor-smoke`; extraction wrote `ART/TEX.RAW` and
+  `MODELS/BOX.BIN`, skipped a non-asset entry, and reported 7 bytes written.
+- 2026-04-25: Added first-pass View > Textures and View > Models dialogs.
+  `mvn -q -DskipTests package` passes. Manual UI smoke remains pending because
+  no local POD/TXX fixture is committed in `test_files` or `JTraxx3`.
+- 2026-04-25: Added TXP pattern codec, View > Patterns dialog, and
+  `--inspect-patterns <patterns.txp>` CLI hook. `java -cp JTraxx3/target/classes
+  com.mtm2.jtraxx.app.JTraxxApplication --inspect-patterns Patterns.txp`
+  reports 10 patterns and valid Voodoo entries. `mvn -q -DskipTests package`
+  passes.
+- 2026-04-25: Added read-only embedded POD listing service and `--list-pod`
+  CLI hook. Smoke-created `JTraxx3/target/pod-tool-smoke/sample.pod`; listing
+  reports comment `smoke`, 3 entries, and 9 payload bytes. `mvn -q -DskipTests
+  package` passes.
+- 2026-04-25: Added standalone TrackEd `.sit` loader and Open dialog support.
+  Smoke-created `JTraxx3/target/sit-smoke` with LEVELS/DATA files; normal CLI
+  import reports `Smoke Track2`, RAW/CLR/LTE terrain present, and no fatal
+  warnings. `mvn -q -DskipTests package` passes.
+- 2026-04-25: Added TXX V2 writer, File > Save TXX As, and `--save-txx`
+  CLI hook. Round-tripped the generated SIT smoke track through
+  `target/sit-smoke/TEST_OUT.txx`; re-import reports matching name, locale,
+  type, and RAW/CLR/LTE terrain. `mvn -q -DskipTests package` passes.
+- 2026-04-25: Added POD writer/exporter, File > Write POD File, and
+  `--write-pod` CLI hook. Round-tripped the generated SIT smoke track through
+  `target/sit-smoke/TEST_OUT.pod`; `--list-pod` reports one
+  `SMOKE_TRACK2.SIT` entry and re-import reports matching metadata and terrain.
+  `mvn -q -DskipTests package` passes.
+- 2026-04-25: Added Special > Weather Mask and Special > Random Terrain dialogs.
+  `mvn -q -DskipTests package` passes. Re-rendered the POD round-trip smoke
+  fixture to `target/sit-smoke/pod-roundtrip.png` successfully.
+- 2026-04-25: Started interactive editor phase. Added viewport click picking,
+  object/ground-box/truck selection from clicks, terrain cell picking in top-down
+  and 3D, insert box/ground-box at picked cell, texture-index painting in
+  Textures mode, and two-click course segment creation in Course mode.
+  `mvn -q -DskipTests package` passes. CLI render smoke wrote
+  `target/sit-smoke/editor-phase-smoke.png`.
+- 2026-04-25: Reworked texture editing toward Traxx behavior. Added Paint side
+  panel, paint hover indicators, texture right-click edit menu, right-click
+  object/ground-box insertion, and rebuilt View > Textures as a 4x4 track grid
+  plus 4x6 ART-folder browser with search, Add Page, double-click add, and
+  Apply-to-paint selection. Removed the toolbar texture spinner. `mvn -q
+  -DskipTests package` passes; `java -cp target/classes
+  com.mtm2.jtraxx.app.JTraxxApplication --help` runs.
+- 2026-04-25: Refined texture-editor interaction. Texture mode now starts with
+  Paint Mode checked, hover paint outlines are scaled to terrain render height
+  and clear on rerender/camera movement, View > Textures can page through more
+  than 16 track textures with a vertical slider, browser thumbnails prefer each
+  RAW file's companion ACT palette, and Preferences includes a Crosshair toggle
+  for the smaller viewport crosshair. Direct `javac --release 17` compile into
+  `target/sandbox-classes` passes; Maven package was blocked by sandbox local
+  repository access in this session.

@@ -21,6 +21,11 @@ final class RenderViewportPanel extends JPanel {
     private String emptyMessage = "Open a POD or TXX file to begin.";
     private SelectionOverlay selectionOverlay;
     private DirectionOverlay directionOverlay;
+    private CellOverlay cellOverlay;
+    private FrameClickListener frameClickListener;
+    private FrameHoverListener frameHoverListener;
+    private FramePopupListener framePopupListener;
+    private boolean selectionOverlayVisible = true;
     private final boolean scaleToFit;
 
     RenderViewportPanel() {
@@ -42,6 +47,46 @@ final class RenderViewportPanel extends JPanel {
             @Override
             public void mousePressed(MouseEvent event) {
                 requestFocusInWindow();
+                FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                if (point == null) {
+                    return;
+                }
+                if (event.isPopupTrigger() && framePopupListener != null) {
+                    framePopupListener.onFramePopup(point.x(), point.y(), event.getX(), event.getY());
+                } else if (frameClickListener != null) {
+                    frameClickListener.onFrameClick(point.x(), point.y());
+                }
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent event) {
+                FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                if (point != null && event.isPopupTrigger() && framePopupListener != null) {
+                    framePopupListener.onFramePopup(point.x(), point.y(), event.getX(), event.getY());
+                }
+            }
+        });
+        addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent event) {
+                if (frameHoverListener != null) {
+                    FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                    if (point != null) {
+                        frameHoverListener.onFrameHover(point.x(), point.y());
+                    } else {
+                        frameHoverListener.onFrameHover(-1, -1);
+                    }
+                }
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent event) {
+                if (frameClickListener != null) {
+                    FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                    if (point != null) {
+                        frameClickListener.onFrameClick(point.x(), point.y());
+                    }
+                }
             }
         });
     }
@@ -76,6 +121,51 @@ final class RenderViewportPanel extends JPanel {
         repaint();
     }
 
+    void setSelectionOverlayVisible(boolean selectionOverlayVisible) {
+        this.selectionOverlayVisible = selectionOverlayVisible;
+        repaint();
+    }
+
+    void setCellOverlay(int[] redX, int[] redY, int[] purpleX, int[] purpleY) {
+        if (redX == null || redY == null || purpleX == null || purpleY == null) {
+            cellOverlay = null;
+        } else {
+            cellOverlay = new CellOverlay(redX.clone(), redY.clone(), purpleX.clone(), purpleY.clone());
+        }
+        repaint();
+    }
+
+    void setFrameClickListener(FrameClickListener frameClickListener) {
+        this.frameClickListener = frameClickListener;
+    }
+
+    void setFrameHoverListener(FrameHoverListener frameHoverListener) {
+        this.frameHoverListener = frameHoverListener;
+    }
+
+    void setFramePopupListener(FramePopupListener framePopupListener) {
+        this.framePopupListener = framePopupListener;
+    }
+
+    private FramePoint panelToFramePoint(int panelX, int panelY) {
+        if (image == null) {
+            return null;
+        }
+        int panelWidth = Math.max(1, getWidth());
+        int panelHeight = Math.max(1, getHeight());
+        float scale = Math.min(panelWidth / (float) image.getWidth(), panelHeight / (float) image.getHeight());
+        int drawWidth = Math.round(image.getWidth() * scale);
+        int drawHeight = Math.round(image.getHeight() * scale);
+        int drawX = (panelWidth - drawWidth) / 2;
+        int drawY = (panelHeight - drawHeight) / 2;
+        if (panelX < drawX || panelX > drawX + drawWidth || panelY < drawY || panelY > drawY + drawHeight) {
+            return null;
+        }
+        int frameX = Math.max(0, Math.min(image.getWidth() - 1, Math.round(((panelX - drawX) / (float) Math.max(1, drawWidth)) * image.getWidth())));
+        int frameY = Math.max(0, Math.min(image.getHeight() - 1, Math.round(((panelY - drawY) / (float) Math.max(1, drawHeight)) * image.getHeight())));
+        return new FramePoint(frameX, frameY);
+    }
+
     @Override
     protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
@@ -99,13 +189,45 @@ final class RenderViewportPanel extends JPanel {
         int drawX = (panelWidth - drawWidth) / 2;
         int drawY = (panelHeight - drawHeight) / 2;
         g2.drawImage(image, drawX, drawY, drawWidth, drawHeight, null);
+        paintCellOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         paintSelectionOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         paintDirectionOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         g2.dispose();
     }
 
+    private void paintCellOverlay(Graphics2D g2, int drawX, int drawY, int drawWidth, int drawHeight) {
+        if (cellOverlay == null || image == null) {
+            return;
+        }
+        g2.setStroke(new BasicStroke(1.5f));
+        paintFramePolygon(g2, cellOverlay.redX(), cellOverlay.redY(), new Color(255, 0, 0), drawX, drawY, drawWidth, drawHeight);
+        paintFramePolygon(g2, cellOverlay.purpleX(), cellOverlay.purpleY(), new Color(210, 0, 220), drawX, drawY, drawWidth, drawHeight);
+    }
+
+    private void paintFramePolygon(
+            Graphics2D g2,
+            int[] frameX,
+            int[] frameY,
+            Color color,
+            int drawX,
+            int drawY,
+            int drawWidth,
+            int drawHeight) {
+        if (frameX.length < 4 || frameY.length < 4) {
+            return;
+        }
+        Polygon polygon = new Polygon();
+        for (int i = 0; i < Math.min(frameX.length, frameY.length); i++) {
+            int x = drawX + Math.round((frameX[i] / (float) image.getWidth()) * drawWidth);
+            int y = drawY + Math.round((frameY[i] / (float) image.getHeight()) * drawHeight);
+            polygon.addPoint(x, y);
+        }
+        g2.setColor(color);
+        g2.drawPolygon(polygon);
+    }
+
     private void paintSelectionOverlay(Graphics2D g2, int drawX, int drawY, int drawWidth, int drawHeight) {
-        if (selectionOverlay == null || image == null) {
+        if (!selectionOverlayVisible || selectionOverlay == null || image == null) {
             return;
         }
 
@@ -118,11 +240,11 @@ final class RenderViewportPanel extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setColor(new Color(255, 232, 64));
         g2.setStroke(new BasicStroke(2.0f));
-        g2.drawOval(screenX - 10, screenY - 10, 20, 20);
-        g2.drawLine(screenX - 16, screenY, screenX - 4, screenY);
-        g2.drawLine(screenX + 4, screenY, screenX + 16, screenY);
-        g2.drawLine(screenX, screenY - 16, screenX, screenY - 4);
-        g2.drawLine(screenX, screenY + 4, screenX, screenY + 16);
+        g2.drawOval(screenX - 6, screenY - 6, 12, 12);
+        g2.drawLine(screenX - 10, screenY, screenX - 3, screenY);
+        g2.drawLine(screenX + 3, screenY, screenX + 10, screenY);
+        g2.drawLine(screenX, screenY - 10, screenX, screenY - 3);
+        g2.drawLine(screenX, screenY + 3, screenX, screenY + 10);
 
         if (selectionOverlay.label() != null && !selectionOverlay.label().isBlank()) {
             String label = selectionOverlay.label();
@@ -169,5 +291,26 @@ final class RenderViewportPanel extends JPanel {
     }
 
     private record DirectionOverlay(int frameX, int frameY, double yawDegrees, Color color) {
+    }
+
+    private record CellOverlay(int[] redX, int[] redY, int[] purpleX, int[] purpleY) {
+    }
+
+    @FunctionalInterface
+    interface FrameClickListener {
+        void onFrameClick(int frameX, int frameY);
+    }
+
+    @FunctionalInterface
+    interface FrameHoverListener {
+        void onFrameHover(int frameX, int frameY);
+    }
+
+    @FunctionalInterface
+    interface FramePopupListener {
+        void onFramePopup(int frameX, int frameY, int panelX, int panelY);
+    }
+
+    private record FramePoint(int x, int y) {
     }
 }

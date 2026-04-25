@@ -10,6 +10,7 @@ import com.mtm2.jtraxx.domain.track.TrackDocument.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
+import com.mtm2.jtraxx.io.txx.TxxTrackReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -58,7 +59,21 @@ public final class PodTrackLoader {
         document.setSourceName(podPath.getFileName().toString());
         document.setComment(archive.getComment());
         progress("Reading SIT metadata", 12);
-        parseSit(document, archive, sitEntries.get(trackIndex));
+        PodArchive.Entry sitEntry = sitEntries.get(trackIndex);
+        byte[] sitBytes = archive.getEntryBytes(sitEntry);
+        int embeddedTxxOffset = indexOfTraxxBinary(sitBytes);
+        if (embeddedTxxOffset >= 0) {
+            TrackDocument embedded = new TxxTrackReader(progressListener)
+                    .readWithReport(
+                            Arrays.copyOfRange(sitBytes, embeddedTxxOffset, sitBytes.length),
+                            sitEntry.name(),
+                            podPath.getParent())
+                    .document();
+            embedded.setComment(archive.getComment());
+            progress("POD track loaded", 95);
+            return embedded;
+        }
+        parseSit(document, archive, sitEntry);
         progress("POD track loaded", 95);
         return document;
     }
@@ -799,5 +814,23 @@ public final class PodTrackLoader {
             return end;
         }
         return start + Math.round((index / (float) (total - 1)) * (end - start));
+    }
+
+    private static int indexOfTraxxBinary(byte[] bytes) {
+        if (bytes == null || bytes.length < 7) {
+            return -1;
+        }
+        for (int i = 0; i <= bytes.length - 7; i++) {
+            if (bytes[i] == 'T'
+                    && bytes[i + 1] == 'R'
+                    && bytes[i + 2] == 'A'
+                    && bytes[i + 3] == 'X'
+                    && bytes[i + 4] == 'X'
+                    && bytes[i + 5] == 'V'
+                    && (bytes[i + 6] == '1' || bytes[i + 6] == '2')) {
+                return i;
+            }
+        }
+        return -1;
     }
 }
