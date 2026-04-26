@@ -91,11 +91,54 @@ integration.
     cell. Texture status text now prefers texture filenames and keeps mutable
     numeric indices as metadata only.
   - Current follow-up: Texture mode enables Paint Mode by default. Hover
-    indicators now project at renderer terrain height, clear after camera/render
-    changes, and wait for the next mouse hover before redrawing. The texture
-    viewer track grid is paged with a vertical slider, and browser previews use
-    sibling ART `.ACT` palettes when present. Crosshair size is reduced and can
-    be toggled from Preferences.
+    indicators now use renderer-consistent perspective math plus terrain-aware
+    ray-march picking, so picked cell label and paint footprint align in 3D.
+    Red terrain-following and purple flat overlays are both rendered with
+    stable draw order (purple under red). The texture viewer now uses a normal
+    scrollable track grid (vertical scrollbar), browser double-click add is
+    reliable, and browser-added RAW textures are remapped from companion
+    `.ACT` palettes into the active track palette so track thumbnails and
+    terrain paint colors match runtime rendering. Crosshair graphics were
+    removed from 3D view (mouse pointer is authoritative); only the coordinate
+    label remains and is controlled from Preferences.
+  - Current object/model rework: Object mode right-click now opens a Traxx-style
+    context menu instead of immediately inserting. The menu supports Insert,
+    Delete, Properties, Copy Object, Paste Object, and Display Models Box.
+    Insert creates an empty box at the picked terrain cell; Copy/Paste clones
+    boxes and places the clone at the picked cell. View > Models is now a
+    compact Traxx-style model box with toolbar commands, list, preview, rotation
+    sliders, vertex/polygon counts, and Apply. Applying a model while a box is
+    selected assigns that model filename to the box.
+  - Current object/model follow-up: placed boxes are the single "Model" concept
+    in the Scene side panel; raw model assets are managed only in View > Models.
+    Empty boxes display as "Model: Box #N". Object Properties no longer has a
+    summary text box. View > Models Load
+    adds or updates by model filename instead of overwriting the selected model,
+    hydrates referenced model textures into `modelTextures`, and keeps those
+    textures out of the terrain texture grid unless explicitly added there.
+  - Current object keyboard slice: Object Properties is now a modal Traxx-style
+    window opened from the object context menu or Enter. The sidebar properties
+    panel has been removed. With a box/ground-box selected in the 3D viewport,
+    keyboard edits move, raise/lower, rotate/tilt, resize collider boxes, and
+    delete selected boxes/ground boxes using the Traxx key families.
+
+## Recent UI/Workflow Follow-ups
+
+- File menu/toolbar parity updates toward Traxx shell behavior:
+  - File menu now has disabled `New`, `Open Track...`, `Load recent tracks`,
+    `Reload Track`, `Save TXX As...`, and spaced write/export commands.
+  - Edit menu now places `Extract Models and Art...` between
+    `Track Components...` and `Preferences...` with separators.
+  - Toolbar now shows `New` (disabled), `Open`, `Save`, `Components`,
+    `Write POD`; `Reload` remains menu-only.
+- Preferences persistence now also stores:
+  - recent track MRU (max 4 POD/TXX/SIT) in JSON with a File submenu loader,
+  - sidebar expand/collapse states for `View` and `Camera`,
+  - debounced auto-save snapshots for View/Camera sidebar controls.
+- Sidebar order now pins `View` and `Camera` above mode-specific panels. Mode
+  panels (`Scene`, `Course`, `Paint`) use a blue header to distinguish them from
+  the gray persistent panels. Help > Keyboard Shortcuts opens a generated modal
+  shortcut reference.
 
 ## Phase 5: File Output and Legacy Import
 
@@ -205,3 +248,46 @@ integration.
   for the smaller viewport crosshair. Direct `javac --release 17` compile into
   `target/sandbox-classes` passes; Maven package was blocked by sandbox local
   repository access in this session.
+- 2026-04-25: Fixed texture-editor regressions and aligned shell UX. 3D hover
+  picking/projection now matches renderer camera math and terrain height, red
+  terrain + purple flat paint overlays both display correctly, and hover/cell
+  labels align with cursor location. Texture viewer switched from paged slider
+  to scrollable track grid; browser double-click add was fixed; browser-added
+  RAW textures are remapped from companion ACT palettes into the active track
+  palette and renderer caches are invalidated so paint/runtime colors update
+  immediately. Sidebar scroll content now fills to the scrollbar edge. File/Edit
+  menus and toolbar were updated per Traxx layout (disabled New, moved Extract
+  Models and Art, removed toolbar Reload, added Components/Write POD). 3D
+  crosshair graphic was removed and renamed to coordinate-label toggle in
+  Preferences. Preferences now also persist recent tracks (max 4) and View/
+  Camera panel state with auto-save. `mvn -q -DskipTests compile` passes.
+- 2026-04-25: Reworked Object/Model editing toward Traxx behavior. Object mode
+  right-click opens a context menu with Insert/Delete/Properties/Copy/Paste and
+  Display Models Box. Empty boxes can be inserted at the picked terrain cell,
+  copied boxes can be pasted at a picked cell, and applying a model from View >
+  Models assigns the selected model filename to the selected box. Model viewer
+  was compacted to a Traxx-style list/preview/counts/apply layout with preview
+  rotation sliders. Direct `javac --release 17` compile into
+  `target/sandbox-classes` passes.
+- 2026-04-25: Fixed object/model editor regressions. Focus Selected orbits much
+  closer to boxes. Model
+  viewer Load no longer replaces the currently selected model asset; it adds or
+  updates the named model and hydrates referenced ART textures into the separate
+  model texture list. The model preview uses filled texture-color polygons plus
+  wireframe edges and a vertical pitch slider. Scene now lists placed boxes as
+  Models only, names modeled boxes by filename and empty boxes as Box #N, and
+  Object Properties no longer includes the summary textbox. Texture viewer
+  filters out model textures from the terrain texture grid unless explicitly
+  added as terrain textures. Direct `javac --release 17` compile into
+  `target/sandbox-classes` passes.
+- 2026-04-25: Added Traxx-style object properties modal and viewport object
+  keyboard editing. Properties opens from the object context menu or Enter;
+  the Object Properties sidebar panel was removed. Selected boxes and ground
+  boxes support raise/lower, XY movement, box tilt/rotation, collider-box
+  resizing with 1-6, and Delete removal. The default box label now projects to
+  the box center and default box colors were shifted to a clearer purple.
+  Direct `javac --release 17` compile into `target/sandbox-classes` passes.
+- 2026-04-25: Moved persistent `View` and `Camera` side panels above contextual
+  mode panels, tinted contextual panel headers blue, and added Help > Keyboard
+  Shortcuts with the current viewport/object/texture/course bindings. Direct
+  `javac --release 17` compile into `target/sandbox-classes` passes.

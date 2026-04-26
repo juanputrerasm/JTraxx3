@@ -54,10 +54,10 @@ public final class SoftwareMapRenderer implements MapRenderer {
     private static final int MODEL_WIREFRAME_SELECTED = 0xFFFFFF5A;
     private static final int BUILDING_FILL = 0xFF54506A;
     private static final int BUILDING_WIREFRAME = 0xFFB8A2FF;
-    private static final int DEFAULT_BOX_TOP = 0xFFFFB6E8;
-    private static final int DEFAULT_BOX_SIDE = 0xFFFF66CC;
-    private static final int DEFAULT_BOX_BOTTOM = 0xFFB0007A;
-    private static final int DEFAULT_BOX_GRID = 0xFFFF99DD;
+    private static final int DEFAULT_BOX_TOP = 0xFF8D42FF;
+    private static final int DEFAULT_BOX_SIDE = 0xFF6A20C8;
+    private static final int DEFAULT_BOX_BOTTOM = 0xFF3F0A80;
+    private static final int DEFAULT_BOX_GRID = 0xFF9A4DFF;
     private static final int DEFAULT_BOX_GRID_SELECTED = 0xFFFFFF66;
     private static final int[] LEGACY_SYSTEM_COLORS = {
         0xFFE0E0E0, 0xFFA0A0A4, 0xFF808080, 0xFFFF0000, 0xFF00FF00,
@@ -122,6 +122,18 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
         applyDisplayGamma(pixels, viewport.displayGamma());
         return new RenderFrame(width, height, pixels);
+    }
+
+    /**
+     * Clears cached per-texture ARGB tiles. Call after mutating {@link TrackTexture#getData()} in place
+     * (e.g. palette remapping) so the next render recomputes samples.
+     */
+    public void invalidateTextureArgbCaches() {
+        textureArgbByTexture.clear();
+        textureArgbDocument = null;
+        textureArgbPaletteFingerprint = 0;
+        topDownTerrainCachePixels = null;
+        topDownTerrainCacheContentStamp = 0L;
     }
 
     private static void applyDisplayGamma(int[] pixels, float gamma) {
@@ -857,9 +869,9 @@ public final class SoftwareMapRenderer implements MapRenderer {
                             width,
                             height,
                             camera,
-                            new Vec3(box.getPosition()[0], box.getPosition()[1], (float) ((box.getPosition()[2] + box.getHeight()) * ALTITUDE_SCALE)),
+                            new Vec3(box.getPosition()[0], box.getPosition()[1], box.getPosition()[2] * ALTITUDE_SCALE),
                             "BOX",
-                            DEFAULT_BOX_GRID_SELECTED);
+                            DEFAULT_BOX_GRID);
                 }
             }
         }

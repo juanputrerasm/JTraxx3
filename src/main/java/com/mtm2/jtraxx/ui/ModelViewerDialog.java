@@ -2,8 +2,10 @@ package com.mtm2.jtraxx.ui;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackModelPolygon;
 import com.mtm2.jtraxx.domain.track.TrackModelVertex;
+import com.mtm2.jtraxx.io.TexturePaletteRemapper;
 import com.mtm2.jtraxx.io.pod.TrackModelBinDecoder;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -11,13 +13,18 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.ImageIcon;
@@ -29,32 +36,39 @@ import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 final class ModelViewerDialog extends JDialog {
-    private static final int PREVIEW_SIZE = 320;
+    private static final int PREVIEW_SIZE = 128;
 
     private final TrackDocument document;
     private final Path modelsFolder;
+    private final Path artFolder;
     private final TrackModelBinDecoder decoder = new TrackModelBinDecoder();
     private final DefaultListModel<ModelItem> modelListModel = new DefaultListModel<>();
     private final JList<ModelItem> modelList = new JList<>(modelListModel);
     private final JLabel previewLabel = new JLabel("No model", JLabel.CENTER);
     private final JTextField nameField = new JTextField();
-    private final JLabel detailsLabel = new JLabel(" ");
+    private final JTextField verticesField = new JTextField();
+    private final JTextField polygonsField = new JTextField();
+    private final JSlider yawSlider = new JSlider(-180, 180, 0);
+    private final JSlider pitchSlider = new JSlider(-90, 90, 0);
     private TrackModel clipboard;
+    private String appliedModelName;
     private boolean changed;
 
-    ModelViewerDialog(java.awt.Frame owner, TrackDocument document, Path modelsFolder) {
+    ModelViewerDialog(java.awt.Frame owner, TrackDocument document, Path modelsFolder, Path artFolder) {
         super(owner, "Models", true);
         this.document = document;
         this.modelsFolder = modelsFolder;
+        this.artFolder = artFolder;
         buildUi();
         rebuildModelList(null);
-        setMinimumSize(new Dimension(820, 520));
         pack();
+        setResizable(false);
         setLocationRelativeTo(owner);
     }
 
@@ -63,9 +77,13 @@ final class ModelViewerDialog extends JDialog {
         return changed;
     }
 
+    String appliedModelName() {
+        return appliedModelName;
+    }
+
     private void buildUi() {
-        JPanel content = new JPanel(new BorderLayout(10, 10));
-        content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        JPanel content = new JPanel(new BorderLayout(8, 8));
+        content.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
         modelList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         modelList.addListSelectionListener(event -> {
@@ -73,50 +91,55 @@ final class ModelViewerDialog extends JDialog {
                 updateSelectionDetails();
             }
         });
-        JScrollPane scroll = new JScrollPane(modelList);
-        scroll.setPreferredSize(new Dimension(260, 420));
-        content.add(scroll, BorderLayout.WEST);
 
-        JPanel center = new JPanel(new BorderLayout(8, 8));
+        JPanel left = new JPanel(new BorderLayout(4, 4));
+        left.add(buildToolbar(), BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(modelList);
+        scroll.setPreferredSize(new Dimension(168, 210));
+        left.add(scroll, BorderLayout.CENTER);
+        content.add(left, BorderLayout.WEST);
+
+        JPanel previewPanel = new JPanel(new BorderLayout(4, 4));
         previewLabel.setOpaque(true);
         previewLabel.setBackground(Color.BLACK);
         previewLabel.setPreferredSize(new Dimension(PREVIEW_SIZE, PREVIEW_SIZE));
         previewLabel.setBorder(BorderFactory.createLineBorder(Color.GRAY));
-        center.add(previewLabel, BorderLayout.CENTER);
-        center.add(detailsLabel, BorderLayout.SOUTH);
-        content.add(center, BorderLayout.CENTER);
+        previewPanel.add(previewLabel, BorderLayout.CENTER);
+        yawSlider.setPreferredSize(new Dimension(PREVIEW_SIZE, 22));
+        pitchSlider.setOrientation(JSlider.VERTICAL);
+        pitchSlider.setPreferredSize(new Dimension(18, PREVIEW_SIZE));
+        yawSlider.addChangeListener(event -> updateSelectionDetails());
+        pitchSlider.addChangeListener(event -> updateSelectionDetails());
+        previewPanel.add(yawSlider, BorderLayout.SOUTH);
+        previewPanel.add(pitchSlider, BorderLayout.EAST);
 
-        JPanel right = new JPanel(new BorderLayout(0, 8));
-        right.add(buildPropertiesPanel(), BorderLayout.NORTH);
-        right.add(buildButtonsPanel(), BorderLayout.SOUTH);
-        content.add(right, BorderLayout.EAST);
+        JPanel details = new JPanel(new GridLayout(0, 2, 4, 4));
+        verticesField.setEditable(false);
+        polygonsField.setEditable(false);
+        details.add(new JLabel("Vertices"));
+        details.add(verticesField);
+        details.add(new JLabel("Polygons"));
+        details.add(polygonsField);
+
+        JButton apply = new JButton("Apply");
+        apply.addActionListener(event -> applySelectedModel());
+        JPanel right = new JPanel(new BorderLayout(4, 8));
+        right.add(previewPanel, BorderLayout.NORTH);
+        right.add(details, BorderLayout.CENTER);
+        right.add(apply, BorderLayout.SOUTH);
+        content.add(right, BorderLayout.CENTER);
 
         setContentPane(content);
     }
 
-    private JPanel buildPropertiesPanel() {
-        JPanel panel = new JPanel(new BorderLayout(0, 8));
-        JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
-        form.setBorder(BorderFactory.createTitledBorder("Properties"));
-        form.add(new JLabel("Name"));
-        form.add(nameField);
-        JButton apply = new JButton("Apply");
-        apply.addActionListener(event -> applyProperties());
-        panel.add(form, BorderLayout.CENTER);
-        panel.add(apply, BorderLayout.SOUTH);
-        return panel;
-    }
-
-    private JPanel buildButtonsPanel() {
-        JPanel panel = new JPanel(new GridLayout(0, 1, 0, 6));
-        panel.setBorder(BorderFactory.createTitledBorder("Commands"));
-        panel.add(button("Load...", this::loadModel));
+    private JPanel buildToolbar() {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        panel.add(button("Load", this::loadModel));
         panel.add(button("Cut", this::cutModel));
         panel.add(button("Complete Cut", this::completeCutModel));
         panel.add(button("Copy", this::copyModel));
         panel.add(button("Paste", this::pasteModel));
-        panel.add(button("Purge Empty", this::purgeEmptyModels));
-        panel.add(button("Close", this::dispose));
+        panel.add(button("Purge", this::purgeEmptyModels));
         return panel;
     }
 
@@ -154,18 +177,16 @@ final class ModelViewerDialog extends JDialog {
         ModelItem item = selectedItem();
         if (item == null) {
             nameField.setText("");
-            detailsLabel.setText("No model selected");
+            verticesField.setText("");
+            polygonsField.setText("");
             previewLabel.setIcon(null);
             previewLabel.setText("No model");
             return;
         }
         TrackModel model = item.model();
         nameField.setText(Objects.toString(model.getName(), ""));
-        int bytes = model.getData() != null ? model.getData().length : 0;
-        detailsLabel.setText(model.getFormat()
-                + ", vertices " + model.getVertices().size()
-                + ", polygons " + model.getPolygons().size()
-                + ", " + bytes + " bytes");
+        verticesField.setText(Integer.toString(model.getVertices().size()));
+        polygonsField.setText(Integer.toString(model.getPolygons().size()));
         previewLabel.setText("");
         previewLabel.setIcon(new ImageIcon(renderPreview(model)));
     }
@@ -184,18 +205,38 @@ final class ModelViewerDialog extends JDialog {
         }
 
         Bounds bounds = bounds(model);
+        double yaw = Math.toRadians(yawSlider.getValue());
+        double pitch = Math.toRadians(pitchSlider.getValue());
         double scale = Math.min(
-                (PREVIEW_SIZE - 40.0) / Math.max(1, bounds.maxX() - bounds.minX()),
-                (PREVIEW_SIZE - 40.0) / Math.max(1, bounds.maxY() - bounds.minY()));
-        g.setColor(new Color(122, 190, 255));
+                (PREVIEW_SIZE - 24.0) / Math.max(1, bounds.maxSpan()),
+                (PREVIEW_SIZE - 24.0) / Math.max(1, bounds.maxSpan()));
+        Map<String, Integer> textureColors = representativeTextureColors();
         for (TrackModelPolygon polygon : model.getPolygons()) {
             int[] indices = polygon.vertexIndices();
+            if (indices.length < 2) {
+                continue;
+            }
+            Polygon shape = new Polygon();
+            for (int index : indices) {
+                TrackModelVertex vertex = vertexAt(model, index);
+                if (vertex != null) {
+                    int[] point = projectPreview(vertex, bounds, scale, yaw, pitch);
+                    shape.addPoint(point[0], point[1]);
+                }
+            }
+            if (shape.npoints >= 3) {
+                int color = textureColors.getOrDefault(normalize(polygon.textureName()), 0xFF606060);
+                g.setColor(new Color(color, true));
+                g.fillPolygon(shape);
+            }
+            g.setColor(new Color(122, 190, 255));
             for (int i = 0; i < indices.length; i++) {
                 TrackModelVertex a = vertexAt(model, indices[i]);
                 TrackModelVertex b = vertexAt(model, indices[(i + 1) % indices.length]);
                 if (a != null && b != null) {
-                    g.drawLine(projectX(a, bounds, scale), projectY(a, bounds, scale),
-                            projectX(b, bounds, scale), projectY(b, bounds, scale));
+                    int[] pa = projectPreview(a, bounds, scale, yaw, pitch);
+                    int[] pb = projectPreview(b, bounds, scale, yaw, pitch);
+                    g.drawLine(pa[0], pa[1], pb[0], pb[1]);
                 }
             }
         }
@@ -214,6 +255,17 @@ final class ModelViewerDialog extends JDialog {
         rebuildModelList(item.model().getName() != null ? item.model().getName() : oldName);
     }
 
+    private void applySelectedModel() {
+        ModelItem item = selectedItem();
+        if (item == null) {
+            return;
+        }
+        applyProperties();
+        appliedModelName = item.model().getName();
+        changed = true;
+        dispose();
+    }
+
     private void loadModel() {
         JFileChooser chooser = new JFileChooser(modelsFolder != null ? modelsFolder.toFile() : null);
         chooser.setFileFilter(new FileNameExtensionFilter("Model files (*.bin, *.lwo, *)", "bin", "lwo"));
@@ -222,13 +274,11 @@ final class ModelViewerDialog extends JDialog {
         }
         Path file = chooser.getSelectedFile().toPath();
         try {
-            TrackModel model = selectedItem() != null ? selectedItem().model() : new TrackModel();
-            if (selectedItem() == null) {
-                document.getModels().add(model);
-            }
-            model.setName(file.getFileName().toString().toUpperCase(Locale.ROOT));
+            String modelName = file.getFileName().toString().toUpperCase(Locale.ROOT);
+            TrackModel model = findOrCreateModel(modelName);
             model.setData(Files.readAllBytes(file));
             decoder.decodeInto(model);
+            hydrateModelTextures(model);
             changed = true;
             rebuildModelList(model.getName());
         } catch (IOException ex) {
@@ -304,30 +354,166 @@ final class ModelViewerDialog extends JDialog {
         return copy;
     }
 
+    private TrackModel findOrCreateModel(String modelName) {
+        for (TrackModel model : document.getModels()) {
+            if (Objects.equals(normalize(model.getName()), normalize(modelName))) {
+                return model;
+            }
+        }
+        TrackModel model = new TrackModel();
+        model.setName(modelName);
+        document.getModels().add(model);
+        return model;
+    }
+
+    private void hydrateModelTextures(TrackModel model) {
+        Set<String> names = new HashSet<>();
+        for (TrackModelPolygon polygon : model.getPolygons()) {
+            if (polygon.textureName() != null && !polygon.textureName().isBlank()) {
+                names.add(polygon.textureName());
+            }
+        }
+        names.addAll(model.getAnimatedTextureNames());
+        for (String name : names) {
+            TrackTexture texture = findOrCreateModelTexture(name);
+            if (texture.getData() == null || texture.getData().length == 0) {
+                loadModelTexture(texture);
+            }
+        }
+    }
+
+    private TrackTexture findOrCreateModelTexture(String textureName) {
+        String normalized = normalize(textureName);
+        for (TrackTexture texture : document.getModelTextures()) {
+            if (Objects.equals(normalize(texture.getName()), normalized)) {
+                return texture;
+            }
+        }
+        TrackTexture texture = new TrackTexture();
+        texture.setName(textureName.toUpperCase(Locale.ROOT));
+        texture.setModelTexture(true);
+        document.getModelTextures().add(texture);
+        return texture;
+    }
+
+    private void loadModelTexture(TrackTexture texture) {
+        Path path = resolveArtPath(texture.getName());
+        if (path == null) {
+            return;
+        }
+        try {
+            byte[] data = Files.readAllBytes(path);
+            texture.setData(data);
+            texture.setWidth(data.length == 65536 ? 256 : 64);
+            texture.setHeight(data.length == 65536 ? 256 : 64);
+            texture.setModelTexture(true);
+            TexturePaletteRemapper.remapTexturePixelsToTrackPalette(document, effectiveArtFolder(), texture);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private Path resolveArtPath(String textureName) {
+        Path effectiveArtFolder = effectiveArtFolder();
+        if (effectiveArtFolder == null || textureName == null || textureName.isBlank()) {
+            return null;
+        }
+        String name = textureName.replace('/', '\\').trim();
+        String upper = name.toUpperCase(Locale.ROOT);
+        if (upper.startsWith("ART\\")) {
+            name = name.substring(4);
+        }
+        if (!name.contains(".")) {
+            name = name + ".RAW";
+        }
+        Path path = effectiveArtFolder.resolve(name).normalize();
+        return Files.isRegularFile(path) ? path : null;
+    }
+
+    private Path effectiveArtFolder() {
+        if (artFolder != null && Files.isDirectory(artFolder)) {
+            return artFolder;
+        }
+        if (modelsFolder != null && modelsFolder.getParent() != null) {
+            Path sibling = modelsFolder.getParent().resolve("ART");
+            if (Files.isDirectory(sibling)) {
+                return sibling;
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Integer> representativeTextureColors() {
+        Map<String, Integer> colors = new HashMap<>();
+        for (TrackTexture texture : document.getModelTextures()) {
+            colors.put(normalize(texture.getName()), representativeTextureColor(texture));
+        }
+        return colors;
+    }
+
+    private int representativeTextureColor(TrackTexture texture) {
+        byte[] data = texture.getData();
+        byte[] act = document.getPalette().getActData();
+        if (data == null || data.length == 0 || act == null || act.length < 256 * 3) {
+            return 0xFF606060;
+        }
+        long r = 0;
+        long g = 0;
+        long b = 0;
+        int count = 0;
+        int step = Math.max(1, data.length / 256);
+        for (int i = 0; i < data.length; i += step) {
+            int index = Byte.toUnsignedInt(data[i]);
+            r += Byte.toUnsignedInt(act[index * 3]);
+            g += Byte.toUnsignedInt(act[index * 3 + 1]);
+            b += Byte.toUnsignedInt(act[index * 3 + 2]);
+            count++;
+        }
+        if (count == 0) {
+            return 0xFF606060;
+        }
+        return 0xFF000000
+                | (((int) (r / count)) << 16)
+                | (((int) (g / count)) << 8)
+                | ((int) (b / count));
+    }
+
     private static Bounds bounds(TrackModel model) {
         int minX = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE;
         int minY = Integer.MAX_VALUE;
         int maxY = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxZ = Integer.MIN_VALUE;
         for (TrackModelVertex vertex : model.getVertices()) {
             minX = Math.min(minX, vertex.x());
             maxX = Math.max(maxX, vertex.x());
             minY = Math.min(minY, vertex.y());
             maxY = Math.max(maxY, vertex.y());
+            minZ = Math.min(minZ, vertex.z());
+            maxZ = Math.max(maxZ, vertex.z());
         }
-        return new Bounds(minX, maxX, minY, maxY);
+        return new Bounds(minX, maxX, minY, maxY, minZ, maxZ);
     }
 
     private static TrackModelVertex vertexAt(TrackModel model, int index) {
         return index >= 0 && index < model.getVertices().size() ? model.getVertices().get(index) : null;
     }
 
-    private static int projectX(TrackModelVertex vertex, Bounds bounds, double scale) {
-        return 20 + (int) Math.round((vertex.x() - bounds.minX()) * scale);
-    }
-
-    private static int projectY(TrackModelVertex vertex, Bounds bounds, double scale) {
-        return PREVIEW_SIZE - 20 - (int) Math.round((vertex.y() - bounds.minY()) * scale);
+    private static int[] projectPreview(TrackModelVertex vertex, Bounds bounds, double scale, double yaw, double pitch) {
+        double x = vertex.x() - bounds.centerX();
+        double y = vertex.y() - bounds.centerY();
+        double z = vertex.z() - bounds.centerZ();
+        double cosYaw = Math.cos(yaw);
+        double sinYaw = Math.sin(yaw);
+        double yawX = x * cosYaw - y * sinYaw;
+        double yawY = x * sinYaw + y * cosYaw;
+        double cosPitch = Math.cos(pitch);
+        double sinPitch = Math.sin(pitch);
+        double viewY = yawY * cosPitch - z * sinPitch;
+        return new int[] {
+            PREVIEW_SIZE / 2 + (int) Math.round(yawX * scale),
+            PREVIEW_SIZE / 2 - (int) Math.round(viewY * scale)
+        };
     }
 
     private static String prefix(String modelName) {
@@ -343,13 +529,28 @@ final class ModelViewerDialog extends JDialog {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
-    private record Bounds(int minX, int maxX, int minY, int maxY) {
+    private record Bounds(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        int centerX() {
+            return (minX + maxX) / 2;
+        }
+
+        int centerY() {
+            return (minY + maxY) / 2;
+        }
+
+        int centerZ() {
+            return (minZ + maxZ) / 2;
+        }
+
+        int maxSpan() {
+            return Math.max(Math.max(maxX - minX, maxY - minY), maxZ - minZ);
+        }
     }
 
     private record ModelItem(int index, TrackModel model) {
         @Override
         public String toString() {
-            return "#" + index + " " + Objects.toString(model.getName(), "<unnamed>");
+            return Objects.toString(model.getName(), "<unnamed>");
         }
     }
 }

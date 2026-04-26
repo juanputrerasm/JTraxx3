@@ -199,9 +199,11 @@ final class RenderViewportPanel extends JPanel {
         if (cellOverlay == null || image == null) {
             return;
         }
+        // Draw flat brush footprint first, then terrain-conforming outline on top (Traxx-style red hover).
         g2.setStroke(new BasicStroke(1.5f));
-        paintFramePolygon(g2, cellOverlay.redX(), cellOverlay.redY(), new Color(255, 0, 0), drawX, drawY, drawWidth, drawHeight);
         paintFramePolygon(g2, cellOverlay.purpleX(), cellOverlay.purpleY(), new Color(210, 0, 220), drawX, drawY, drawWidth, drawHeight);
+        g2.setStroke(new BasicStroke(2.5f));
+        paintFramePolygon(g2, cellOverlay.redX(), cellOverlay.redY(), new Color(255, 0, 0), drawX, drawY, drawWidth, drawHeight);
     }
 
     private void paintFramePolygon(
@@ -238,13 +240,6 @@ final class RenderViewportPanel extends JPanel {
         }
 
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setColor(new Color(255, 232, 64));
-        g2.setStroke(new BasicStroke(2.0f));
-        g2.drawOval(screenX - 6, screenY - 6, 12, 12);
-        g2.drawLine(screenX - 10, screenY, screenX - 3, screenY);
-        g2.drawLine(screenX + 3, screenY, screenX + 10, screenY);
-        g2.drawLine(screenX, screenY - 10, screenX, screenY - 3);
-        g2.drawLine(screenX, screenY + 3, screenX, screenY + 10);
 
         if (selectionOverlay.label() != null && !selectionOverlay.label().isBlank()) {
             String label = selectionOverlay.label();

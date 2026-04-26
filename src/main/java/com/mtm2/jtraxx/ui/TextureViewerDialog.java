@@ -2,9 +2,12 @@ package com.mtm2.jtraxx.ui;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
+import com.mtm2.jtraxx.io.TexturePaletteRemapper;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
@@ -26,10 +29,10 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSlider;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
 
 final class TextureViewerDialog extends JDialog {
     private static final int TILE_SIZE = 64;
@@ -40,25 +43,32 @@ final class TextureViewerDialog extends JDialog {
 
     private final TrackDocument document;
     private final Path artFolder;
-    private final JPanel trackGrid = new JPanel(new GridLayout(TRACK_ROWS, TRACK_COLUMNS, 2, 2));
+    private final JPanel trackGrid = new JPanel(new GridLayout(0, TRACK_COLUMNS, 2, 2));
     private final JPanel browserGrid = new JPanel(new GridLayout(BROWSER_ROWS, BROWSER_COLUMNS, 2, 2));
-    private final JSlider trackPageSlider = new JSlider(JSlider.VERTICAL, 0, 0, 0);
+    private final JScrollPane trackScrollPane = new JScrollPane();
     private final JTextField searchField = new JTextField("*");
     private final JTextField selectedNameField = new JTextField();
     private final JSpinner typeSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 9999, 1));
     private final JSpinner depthSpinner = new JSpinner(new SpinnerNumberModel(1, 0, 9999, 1));
     private final List<Path> browserTextures = new ArrayList<>();
-    private int trackPage;
     private int browserPage;
     private int selectedTrackIndex = -1;
     private String selectedBrowserName;
     private String appliedTextureName;
     private boolean changed;
+    private final Runnable invalidateTextureRenderCaches;
 
-    TextureViewerDialog(java.awt.Frame owner, TrackDocument document, Path artFolder, String initialTextureName) {
+    TextureViewerDialog(
+            java.awt.Frame owner,
+            TrackDocument document,
+            Path artFolder,
+            String initialTextureName,
+            Runnable invalidateTextureRenderCaches) {
         super(owner, "Textures", true);
         this.document = document;
         this.artFolder = artFolder;
+        this.invalidateTextureRenderCaches =
+                invalidateTextureRenderCaches != null ? invalidateTextureRenderCaches : () -> { };
         this.appliedTextureName = initialTextureName;
         buildUi();
         refreshBrowser();
@@ -85,20 +95,13 @@ final class TextureViewerDialog extends JDialog {
 
         JPanel left = new JPanel(new BorderLayout(4, 4));
         left.add(toolbar(), BorderLayout.NORTH);
-        trackGrid.setPreferredSize(new Dimension(TRACK_COLUMNS * (TILE_SIZE + 2), TRACK_ROWS * (TILE_SIZE + 2)));
+        trackScrollPane.setViewportView(trackGrid);
+        trackScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        trackScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        trackScrollPane.getVerticalScrollBar().setUnitIncrement(TILE_SIZE + 4);
+        trackScrollPane.setPreferredSize(new Dimension(TRACK_COLUMNS * (TILE_SIZE + 6), TRACK_ROWS * (TILE_SIZE + 18) + 24));
         JPanel trackPanel = new JPanel(new BorderLayout(4, 0));
-        trackPanel.add(trackGrid, BorderLayout.CENTER);
-        trackPageSlider.setSnapToTicks(true);
-        trackPageSlider.setPaintTicks(true);
-        trackPageSlider.setPreferredSize(new Dimension(18, TRACK_ROWS * (TILE_SIZE + 2)));
-        trackPageSlider.addChangeListener(event -> {
-            int value = trackPageSlider.getValue();
-            if (value != trackPage) {
-                trackPage = value;
-                rebuildTrackGrid();
-            }
-        });
-        trackPanel.add(trackPageSlider, BorderLayout.EAST);
+        trackPanel.add(trackScrollPane, BorderLayout.CENTER);
         left.add(trackPanel, BorderLayout.CENTER);
         left.add(propertiesPanel(), BorderLayout.SOUTH);
         content.add(left, BorderLayout.CENTER);
@@ -176,48 +179,57 @@ final class TextureViewerDialog extends JDialog {
     }
 
     private void rebuildTrackGrid() {
-        updateTrackPageSlider();
         trackGrid.removeAll();
-        int pageSize = TRACK_COLUMNS * TRACK_ROWS;
-        int start = trackPage * pageSize;
-        for (int i = 0; i < pageSize; i++) {
-            int index = start + i;
-            TrackTexture texture = index < document.getTextures().size() ? document.getTextures().get(index) : null;
+        List<Integer> terrainTextureIndices = terrainTextureIndices();
+        int n = terrainTextureIndices.size();
+        int rows = Math.max(1, (n + TRACK_COLUMNS - 1) / TRACK_COLUMNS);
+        trackGrid.setLayout(new GridLayout(rows, TRACK_COLUMNS, 2, 2));
+        int cells = rows * TRACK_COLUMNS;
+        for (int i = 0; i < cells; i++) {
+            int index = i < n ? terrainTextureIndices.get(i) : -1;
+            TrackTexture texture = index >= 0 ? document.getTextures().get(index) : null;
             JLabel tile = tile(texture != null ? texture.getName() : "", texture);
-            tile.setBorder(BorderFactory.createLineBorder(index == selectedTrackIndex ? Color.RED : Color.GRAY, index == selectedTrackIndex ? 2 : 1));
-            tile.addMouseListener(new MouseAdapter() {
-                @Override
-                public void mouseClicked(MouseEvent event) {
-                    if (index < document.getTextures().size()) {
+            tile.setBorder(BorderFactory.createLineBorder(
+                    index == selectedTrackIndex ? Color.RED : Color.GRAY, index == selectedTrackIndex ? 2 : 1));
+            if (texture != null) {
+                tile.addMouseListener(new MouseAdapter() {
+                    @Override
+                    public void mouseClicked(MouseEvent event) {
                         selectedTrackIndex = index;
                         updateSelectedTrackFields();
                         rebuildTrackGrid();
                     }
-                }
-            });
+                });
+            }
             trackGrid.add(tile);
         }
         trackGrid.revalidate();
         trackGrid.repaint();
+        SwingUtilities.invokeLater(this::scrollSelectedTrackTileIntoView);
     }
 
-    private void updateTrackPageSlider() {
-        int pageSize = TRACK_COLUMNS * TRACK_ROWS;
-        int maxPage = Math.max(0, (document.getTextures().size() - 1) / pageSize);
-        trackPage = Math.min(trackPage, maxPage);
-        if (trackPageSlider.getMinimum() != 0) {
-            trackPageSlider.setMinimum(0);
+    private List<Integer> terrainTextureIndices() {
+        List<Integer> indices = new ArrayList<>();
+        for (int i = 0; i < document.getTextures().size(); i++) {
+            if (!document.getTextures().get(i).isModelTexture()) {
+                indices.add(i);
+            }
         }
-        if (trackPageSlider.getMaximum() != maxPage) {
-            trackPageSlider.setMaximum(maxPage);
+        return indices;
+    }
+
+    private void scrollSelectedTrackTileIntoView() {
+        if (selectedTrackIndex < 0) {
+            return;
         }
-        if (trackPageSlider.getMajorTickSpacing() != 1) {
-            trackPageSlider.setMajorTickSpacing(1);
+        List<Integer> terrainTextureIndices = terrainTextureIndices();
+        int visibleIndex = terrainTextureIndices.indexOf(selectedTrackIndex);
+        if (visibleIndex < 0 || visibleIndex >= trackGrid.getComponentCount()) {
+            return;
         }
-        if (trackPageSlider.getValue() != trackPage) {
-            trackPageSlider.setValue(trackPage);
-        }
-        trackPageSlider.setEnabled(maxPage > 0);
+        Component tile = trackGrid.getComponent(visibleIndex);
+        Rectangle bounds = tile.getBounds();
+        trackGrid.scrollRectToVisible(bounds);
     }
 
     private void rebuildBrowserGrid() {
@@ -234,19 +246,31 @@ final class TextureViewerDialog extends JDialog {
                 tile.addMouseListener(new MouseAdapter() {
                     @Override
                     public void mouseClicked(MouseEvent event) {
-                        selectedBrowserName = name;
                         if (event.getClickCount() >= 2) {
                             addTextureToTrack(texturePath);
-                        } else {
-                            selectedNameField.setText(name);
+                            rebuildBrowserGrid();
+                            return;
                         }
-                        rebuildBrowserGrid();
+                        selectedBrowserName = name;
+                        selectedNameField.setText(name);
+                        updateBrowserSelectionHighlight();
                     }
                 });
             }
             browserGrid.add(tile);
         }
         browserGrid.revalidate();
+        browserGrid.repaint();
+    }
+
+    /** Updates browser tile borders without rebuilding tiles (so double-click is delivered to the same component). */
+    private void updateBrowserSelectionHighlight() {
+        for (Component c : browserGrid.getComponents()) {
+            if (c instanceof JLabel label) {
+                boolean sel = Objects.equals(label.getText(), selectedBrowserName);
+                label.setBorder(BorderFactory.createLineBorder(sel ? Color.RED : Color.GRAY));
+            }
+        }
         browserGrid.repaint();
     }
 
@@ -291,33 +315,45 @@ final class TextureViewerDialog extends JDialog {
         int pageSize = BROWSER_COLUMNS * BROWSER_ROWS;
         int start = browserPage * pageSize;
         for (int i = 0; i < pageSize && start + i < browserTextures.size(); i++) {
-            addTextureToTrack(browserTextures.get(start + i));
-        }
-        if (selectedTrackIndex >= 0) {
-            trackPage = selectedTrackIndex / (TRACK_COLUMNS * TRACK_ROWS);
+            addTextureToTrack(browserTextures.get(start + i), false);
         }
         rebuildTrackGrid();
     }
 
     private void addTextureToTrack(Path texturePath) {
+        addTextureToTrack(texturePath, true);
+    }
+
+    /**
+     * @param refreshTrackGrid when false, caller must call {@link #rebuildTrackGrid()} after a batch.
+     */
+    private void addTextureToTrack(Path texturePath, boolean refreshTrackGrid) {
         String name = texturePath.getFileName().toString().toUpperCase(Locale.ROOT);
         for (int i = 0; i < document.getTextures().size(); i++) {
             if (Objects.equals(normalize(document.getTextures().get(i).getName()), normalize(name))) {
+                document.getTextures().get(i).setModelTexture(false);
                 selectedTrackIndex = i;
-                trackPage = selectedTrackIndex / (TRACK_COLUMNS * TRACK_ROWS);
                 updateSelectedTrackFields();
+                if (refreshTrackGrid) {
+                    rebuildTrackGrid();
+                }
                 return;
             }
         }
         TrackTexture texture = textureFromFile(texturePath);
         texture.setName(name);
+        texture.setModelTexture(false);
         texture.setType(((Number) typeSpinner.getValue()).intValue());
         texture.setDepth(((Number) depthSpinner.getValue()).intValue());
         document.getTextures().add(texture);
+        TexturePaletteRemapper.remapTexturePixelsToTrackPalette(document, artFolder, texture);
+        invalidateTextureRenderCaches.run();
         selectedTrackIndex = document.getTextures().size() - 1;
-        trackPage = selectedTrackIndex / (TRACK_COLUMNS * TRACK_ROWS);
         updateSelectedTrackFields();
         changed = true;
+        if (refreshTrackGrid) {
+            rebuildTrackGrid();
+        }
     }
 
     private void applySelection() {
@@ -353,16 +389,16 @@ final class TextureViewerDialog extends JDialog {
 
     private void selectInitialTrackTexture(String initialTextureName) {
         for (int i = 0; i < document.getTextures().size(); i++) {
-            if (Objects.equals(normalize(document.getTextures().get(i).getName()), normalize(initialTextureName))) {
+            TrackTexture texture = document.getTextures().get(i);
+            if (!texture.isModelTexture() && Objects.equals(normalize(texture.getName()), normalize(initialTextureName))) {
                 selectedTrackIndex = i;
-                trackPage = selectedTrackIndex / (TRACK_COLUMNS * TRACK_ROWS);
                 updateSelectedTrackFields();
                 return;
             }
         }
-        if (!document.getTextures().isEmpty()) {
-            selectedTrackIndex = 0;
-            trackPage = 0;
+        List<Integer> terrainTextureIndices = terrainTextureIndices();
+        if (!terrainTextureIndices.isEmpty()) {
+            selectedTrackIndex = terrainTextureIndices.get(0);
             updateSelectedTrackFields();
         }
     }
@@ -393,7 +429,6 @@ final class TextureViewerDialog extends JDialog {
         }
         document.getTextures().add(copyOf(copiedTrackTexture));
         selectedTrackIndex = document.getTextures().size() - 1;
-        trackPage = selectedTrackIndex / (TRACK_COLUMNS * TRACK_ROWS);
         changed = true;
         updateSelectedTrackFields();
         rebuildTrackGrid();

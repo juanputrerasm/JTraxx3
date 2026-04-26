@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -25,7 +27,7 @@ public record ApplicationPreferences(
         boolean showModelGrid,
         boolean showGroundBoxGrid,
         boolean showSelectionText,
-        boolean showCrosshair,
+        boolean showViewportCoordinateLabel,
         boolean showWater,
         boolean showBackdrop,
         boolean showColliderBoxes,
@@ -37,7 +39,10 @@ public record ApplicationPreferences(
         int cameraZ,
         double yawDegrees,
         double pitchDegrees,
-        boolean lockViewAltitude) {
+        boolean lockViewAltitude,
+        boolean sidebarViewExpanded,
+        boolean sidebarCameraExpanded,
+        List<Path> recentTrackPaths) {
 
     private static final Pattern STRING_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(null|\"((?:\\\\.|[^\"])*)\")");
     private static final Pattern NUMBER_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
@@ -69,7 +74,10 @@ public record ApplicationPreferences(
                 1800,
                 35.0,
                 -24.0,
-                false);
+                false,
+                true,
+                false,
+                List.of());
     }
 
     public static Path preferencesPath() {
@@ -116,7 +124,10 @@ public record ApplicationPreferences(
                 booleanValue(json, "showModelGrid", d.showModelGrid()),
                 booleanValue(json, "showGroundBoxGrid", d.showGroundBoxGrid()),
                 booleanValue(json, "showSelectionText", d.showSelectionText()),
-                booleanValue(json, "showCrosshair", d.showCrosshair()),
+                booleanValue(
+                        json,
+                        "showViewportCoordinateLabel",
+                        booleanValue(json, "showCrosshair", d.showViewportCoordinateLabel())),
                 booleanValue(json, "showWater", d.showWater()),
                 booleanValue(json, "showBackdrop", d.showBackdrop()),
                 booleanValue(json, "showColliderBoxes", d.showColliderBoxes()),
@@ -136,7 +147,10 @@ public record ApplicationPreferences(
                 intValue(json, "cameraZ", d.cameraZ()),
                 doubleValue(json, "yawDegrees", d.yawDegrees()),
                 doubleValue(json, "pitchDegrees", d.pitchDegrees()),
-                booleanValue(json, "lockViewAltitude", d.lockViewAltitude()));
+                booleanValue(json, "lockViewAltitude", d.lockViewAltitude()),
+                booleanValue(json, "sidebarViewExpanded", d.sidebarViewExpanded()),
+                booleanValue(json, "sidebarCameraExpanded", d.sidebarCameraExpanded()),
+                parseRecentTrackPaths(json));
     }
 
     private String toJson() {
@@ -153,7 +167,7 @@ public record ApplicationPreferences(
                 + "  \"showModelGrid\": " + showModelGrid + ",\n"
                 + "  \"showGroundBoxGrid\": " + showGroundBoxGrid + ",\n"
                 + "  \"showSelectionText\": " + showSelectionText + ",\n"
-                + "  \"showCrosshair\": " + showCrosshair + ",\n"
+                + "  \"showViewportCoordinateLabel\": " + showViewportCoordinateLabel + ",\n"
                 + "  \"showWater\": " + showWater + ",\n"
                 + "  \"showBackdrop\": " + showBackdrop + ",\n"
                 + "  \"showColliderBoxes\": " + showColliderBoxes + ",\n"
@@ -165,8 +179,181 @@ public record ApplicationPreferences(
                 + "  \"cameraZ\": " + cameraZ + ",\n"
                 + "  \"yawDegrees\": " + String.format(Locale.US, "%.2f", yawDegrees) + ",\n"
                 + "  \"pitchDegrees\": " + String.format(Locale.US, "%.2f", pitchDegrees) + ",\n"
-                + "  \"lockViewAltitude\": " + lockViewAltitude + "\n"
+                + "  \"lockViewAltitude\": " + lockViewAltitude + ",\n"
+                + "  \"sidebarViewExpanded\": " + sidebarViewExpanded + ",\n"
+                + "  \"sidebarCameraExpanded\": " + sidebarCameraExpanded + ",\n"
+                + "  \"recentTrackPaths\": " + jsonPathArray(recentTrackPaths) + "\n"
                 + "}\n";
+    }
+
+    /** Most-recent-first; keeps at most four distinct paths. */
+    public ApplicationPreferences withRecentTrackLoaded(Path path) {
+        if (path == null) {
+            return this;
+        }
+        Path normalized;
+        try {
+            normalized = path.toAbsolutePath().normalize();
+        } catch (Exception ex) {
+            return this;
+        }
+        List<Path> merged = new ArrayList<>(4);
+        merged.add(normalized);
+        for (Path p : recentTrackPaths) {
+            if (merged.size() >= 4) {
+                break;
+            }
+            if (p == null) {
+                continue;
+            }
+            Path n;
+            try {
+                n = p.toAbsolutePath().normalize();
+            } catch (Exception ex) {
+                n = p;
+            }
+            if (!n.equals(normalized)) {
+                merged.add(n);
+            }
+        }
+        return new ApplicationPreferences(
+                artFolder,
+                modelsFolder,
+                podFolder,
+                sitFolder,
+                soundFolder,
+                zoomPercent,
+                showCourses,
+                showObjects,
+                showGroundBoxes,
+                showModelGrid,
+                showGroundBoxGrid,
+                showSelectionText,
+                showViewportCoordinateLabel,
+                showWater,
+                showBackdrop,
+                showColliderBoxes,
+                waterRenderStyle,
+                displayGamma,
+                terrainGridExtentMode,
+                cameraX,
+                cameraY,
+                cameraZ,
+                yawDegrees,
+                pitchDegrees,
+                lockViewAltitude,
+                sidebarViewExpanded,
+                sidebarCameraExpanded,
+                List.copyOf(merged));
+    }
+
+    public ApplicationPreferences withoutRecentTrack(Path path) {
+        if (path == null || recentTrackPaths.isEmpty()) {
+            return this;
+        }
+        Path target;
+        try {
+            target = path.toAbsolutePath().normalize();
+        } catch (Exception ex) {
+            target = path;
+        }
+        List<Path> kept = new ArrayList<>();
+        for (Path p : recentTrackPaths) {
+            if (p == null) {
+                continue;
+            }
+            Path n;
+            try {
+                n = p.toAbsolutePath().normalize();
+            } catch (Exception ex) {
+                n = p;
+            }
+            if (!n.equals(target)) {
+                kept.add(p);
+            }
+        }
+        return new ApplicationPreferences(
+                artFolder,
+                modelsFolder,
+                podFolder,
+                sitFolder,
+                soundFolder,
+                zoomPercent,
+                showCourses,
+                showObjects,
+                showGroundBoxes,
+                showModelGrid,
+                showGroundBoxGrid,
+                showSelectionText,
+                showViewportCoordinateLabel,
+                showWater,
+                showBackdrop,
+                showColliderBoxes,
+                waterRenderStyle,
+                displayGamma,
+                terrainGridExtentMode,
+                cameraX,
+                cameraY,
+                cameraZ,
+                yawDegrees,
+                pitchDegrees,
+                lockViewAltitude,
+                sidebarViewExpanded,
+                sidebarCameraExpanded,
+                List.copyOf(kept));
+    }
+
+    private static String jsonPathArray(List<Path> paths) {
+        if (paths == null || paths.isEmpty()) {
+            return "[]";
+        }
+        StringBuilder sb = new StringBuilder("[ ");
+        int n = Math.min(4, paths.size());
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(jsonPath(paths.get(i)));
+        }
+        sb.append(" ]");
+        return sb.toString();
+    }
+
+    private static List<Path> parseRecentTrackPaths(String json) {
+        int keyPos = json.indexOf("\"recentTrackPaths\"");
+        if (keyPos < 0) {
+            return List.of();
+        }
+        int lb = json.indexOf('[', keyPos);
+        if (lb < 0) {
+            return List.of();
+        }
+        int rb = json.indexOf(']', lb);
+        if (rb < 0 || rb <= lb) {
+            return List.of();
+        }
+        String inner = json.substring(lb + 1, rb);
+        List<Path> out = new ArrayList<>();
+        Matcher m = Pattern.compile("\"((?:\\\\.|[^\"])*)\"|null").matcher(inner);
+        while (m.find() && out.size() < 4) {
+            String token = m.group(0);
+            if (token.equals("null")) {
+                continue;
+            }
+            String escaped = m.group(1);
+            if (escaped == null) {
+                continue;
+            }
+            String s = unescape(escaped);
+            if (s.isBlank()) {
+                continue;
+            }
+            try {
+                out.add(Path.of(s));
+            } catch (Exception ignored) {
+            }
+        }
+        return List.copyOf(out);
     }
 
     private static String jsonPath(Path path) {
