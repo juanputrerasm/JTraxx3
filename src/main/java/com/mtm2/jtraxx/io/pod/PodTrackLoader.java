@@ -2,6 +2,8 @@ package com.mtm2.jtraxx.io.pod;
 
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackDocument.RaceTrackSurface;
+import com.mtm2.jtraxx.domain.track.TrackDocument.RaceTrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
@@ -84,6 +86,8 @@ public final class PodTrackLoader {
             throw new IOException("SIT entry is empty: " + sitEntry.name());
         }
 
+        document.setTrackOrigin(detectPodTrackOrigin(lines));
+
         String lvlName = upper(lines.get(0));
         document.setPrefix(prefixFromName(lvlName));
 
@@ -132,6 +136,38 @@ public final class PodTrackLoader {
         parseStadium(document, archive, lines);
         progress("Reading backdrop", 92);
         parseBackdrop(document, archive, lines);
+    }
+
+    private static TrackDocument.TrackOrigin detectPodTrackOrigin(List<String> lines) {
+        // CPR adds a lot of race-car-specific state; MTM2 uses the C++ "ap.*" course-follow keys.
+        boolean cpr =
+                anyLineContains(lines, "vehicleFile")
+                        || anyLineContains(lines, "yourVehicleNumber")
+                        || anyLineContains(lines, "paceLaps")
+                        || anyLineContains(lines, "performanceScalar")
+                        || anyLineContains(lines, "*** More stuff ***");
+        if (cpr) {
+            return TrackDocument.TrackOrigin.CPR;
+        }
+
+        boolean mtm2 = anyLineContains(lines, "!ap.courseToFollow") || anyLineContains(lines, "ap.courseToFollow");
+        if (mtm2) {
+            return TrackDocument.TrackOrigin.MTM2;
+        }
+
+        return TrackDocument.TrackOrigin.MTM1;
+    }
+
+    private static boolean anyLineContains(List<String> lines, String needle) {
+        if (needle == null || needle.isEmpty()) {
+            return false;
+        }
+        for (String line : lines) {
+            if (line != null && line.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void parseLvl(TrackDocument document, PodArchive archive, PodArchive.Entry lvlEntry) {
@@ -184,7 +220,13 @@ public final class PodTrackLoader {
             document.setWaterLevel(parseInt(lines.get(waterIndex + 1), document.getWaterLevel()) / 4);
         }
 
+        TrackDocument.TrackTerrain.applyBlobInference(
+                document.getTerrain(),
+                document.getTerrain().getClrData(),
+                document.getTerrain().getLteData());
+
         loadGroundBoxes(document, archive, lines.get(2));
+        loadRaceTrackLayer(document, archive, lines.get(2));
     }
 
     private void parseTex(TrackDocument document, PodArchive archive, PodArchive.Entry texEntry) {
@@ -226,13 +268,164 @@ public final class PodTrackLoader {
         }
     }
 
+    private void loadRaceTrackLayer(TrackDocument document, PodArchive archive, String rawName) {
+        String trkName = replaceExtension(rawName, ".TRK");
+        resolveDataEntry(archive, trkName).ifPresent(entry -> parseRaceTrackLayer(document, archive, entry));
+    }
+
+    private void parseRaceTrackLayer(TrackDocument document, PodArchive archive, PodArchive.Entry trkEntry) {
+        List<String> lines = toLines(archive.getEntryBytes(trkEntry));
+        int countLabel = indexOfLine(lines, "CRaceTrack.trackCount");
+        if (countLabel < 0 || countLabel + 1 >= lines.size()) {
+            return;
+        }
+
+        String textureTableName = replaceExtension(trkEntry.title(), ".TTX");
+        resolveDataEntry(archive, textureTableName).ifPresent(entry -> parseRaceTrackTextures(document, archive, entry));
+
+        int surfaceCount = parseInt(lines.get(countLabel + 1), 0);
+        int cursor = indexOfLine(lines, "pointCount", countLabel + 2);
+        for (int i = 0; i < surfaceCount && cursor >= 0 && cursor < lines.size(); i++) {
+            ParseSurfaceResult parsed = parseRaceTrackSurface(lines, cursor);
+            if (parsed == null) {
+                return;
+            }
+            document.getRaceTrackSurfaces().add(parsed.surface());
+            cursor = parsed.nextIndex();
+        }
+    }
+
+    private void parseRaceTrackTextures(TrackDocument document, PodArchive archive, PodArchive.Entry ttxEntry) {
+        List<String> lines = toLines(archive.getEntryBytes(ttxEntry));
+        int textureCount = parseInt(lines.isEmpty() ? "0" : lines.get(0), 0);
+        for (int i = 0; i < textureCount && i + 1 < lines.size(); i++) {
+            String[] parts = lines.get(i + 1).split(",", -1);
+            if (parts.length < 1 || parts[0].isBlank()) {
+                continue;
+            }
+            RaceTrackTexture texture = new RaceTrackTexture();
+            texture.setName(upper(parts[0]));
+            texture.setFlags(parts.length > 1 ? parseInt(parts[1], 0) : 0);
+            document.getRaceTrackTextures().add(texture);
+
+            TrackTexture trackTexture = findOrCreateTexture(document.getTextures(), texture.getName(), false);
+            resolveByTitle(archive, texture.getName()).ifPresent(entry -> {
+                trackTexture.setName(entry.name());
+                trackTexture.setData(archive.getEntryBytes(entry));
+                if (entry.length() == 4096) {
+                    trackTexture.setWidth(64);
+                    trackTexture.setHeight(64);
+                } else if (entry.length() == 65536) {
+                    trackTexture.setWidth(256);
+                    trackTexture.setHeight(256);
+                }
+                remapTextureToTrackPalette(document, archive, trackTexture);
+            });
+        }
+    }
+
+    private ParseSurfaceResult parseRaceTrackSurface(List<String> lines, int cursor) {
+        if (cursor + 8 >= lines.size() || !"pointCount".equals(lines.get(cursor))) {
+            return null;
+        }
+        int pointCount = parseInt(lines.get(cursor + 1), -1);
+        int segmentCount = readIntAfterLabel(lines, cursor + 2, "segmentCount", -1);
+        int curveFlag = readIntAfterLabel(lines, cursor + 4, "curveFlag", 0);
+        if (pointCount <= 0 || segmentCount <= 0 || cursor + 8 >= lines.size()) {
+            return null;
+        }
+
+        RaceTrackSurface surface = new RaceTrackSurface();
+        surface.setCurveFlag(curveFlag);
+        surface.setAnchor(parseFloatTriplet(lines.get(cursor + 7)));
+
+        int index = cursor + 8;
+        if (index >= lines.size() || !"type".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        surface.setSegmentTypes(readIntList(lines, index, segmentCount));
+        index += segmentCount;
+
+        if (index >= lines.size() || !"plist".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        surface.setPoints(readFloatTriplets(lines, index, pointCount));
+        index += pointCount;
+
+        if (index >= lines.size() || !"!texture".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        int[] textureIndexes = new int[segmentCount];
+        int[][] textureCoordinates = new int[segmentCount][];
+        for (int i = 0; i < segmentCount && index + i < lines.size(); i++) {
+            int[] values = parseIntegerList(lines.get(index + i));
+            textureIndexes[i] = values.length > 0 ? values[0] : 0;
+            textureCoordinates[i] = values;
+        }
+        surface.setTextureIndexes(textureIndexes);
+        surface.setTextureCoordinates(textureCoordinates);
+        index += segmentCount;
+
+        if (index >= lines.size() || !"wallType".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        surface.setWallTypes(readIntList(lines, index, pointCount));
+        index += pointCount;
+
+        if (index >= lines.size() || !"wallTexture".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        int[][] wallTextures = new int[pointCount][];
+        for (int i = 0; i < pointCount && index + i < lines.size(); i++) {
+            wallTextures[i] = parseIntegerList(lines.get(index + i));
+        }
+        surface.setWallTextures(wallTextures);
+        index += pointCount;
+
+        if (index + 1 >= lines.size() || !"h".equals(lines.get(index))) {
+            return null;
+        }
+        surface.setNormal(parseFloatTriplet(lines.get(index + 1)));
+        index += 2;
+
+        if (index >= lines.size() || !"pointOffset".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        surface.setPointOffsets(readFloatList(lines, index, pointCount));
+        index += pointCount;
+
+        if (index + 9 >= lines.size() || !lines.get(index).equals("!altitude")) {
+            return null;
+        }
+        surface.setAltitude(parseFloat(lines.get(index + 1), 0f));
+        surface.setGrade(readFloatAfterLabel(lines, index + 2, "grade", 0f));
+        surface.setInterpolatedGrade(readFloatAfterLabel(lines, index + 4, "%interpGrade", 0f));
+        float[] widths = parseFloatList(lines.get(index + 7), 2);
+        surface.setWidth(widths.length > 0 ? widths[0] : 0f);
+        surface.setInterpolatedWidth(widths.length > 1 ? widths[1] : surface.getWidth());
+        index += 8;
+
+        if (index >= lines.size() || !"^heightOffset".equals(lines.get(index))) {
+            return null;
+        }
+        index++;
+        surface.setHeightOffsets(readFloatList(lines, index, pointCount));
+        return new ParseSurfaceResult(surface, index + pointCount);
+    }
+
     private void parsePrimaryTruck(TrackDocument document, List<String> lines) {
         int start = indexOfLine(lines, "*** Your Truck (Not used anymore) ***");
         if (start < 0) {
             return;
         }
         TrackTruck truck = new TrackTruck();
-        parseTruckBlock(lines, start + 1, truck, false);
+        parseTruckBlock(document, lines, start + 1, truck, false);
         document.getTrucks().add(truck);
     }
 
@@ -249,20 +442,20 @@ public final class PodTrackLoader {
                 return;
             }
             TrackTruck truck = new TrackTruck();
-            parseTruckBlock(lines, cursor, truck, true);
+            parseTruckBlock(document, lines, cursor, truck, true);
             document.getTrucks().add(truck);
             cursor++;
         }
     }
 
-    private void parseTruckBlock(List<String> lines, int blockStart, TrackTruck truck, boolean includeCourse) {
+    private void parseTruckBlock(TrackDocument document, List<String> lines, int blockStart, TrackTruck truck, boolean includeCourse) {
         int truckFileLabel = indexOfLine(lines, "truckFile", blockStart);
         if (truckFileLabel >= 0 && truckFileLabel + 1 < lines.size()) {
             truck.setName(lines.get(truckFileLabel + 1));
         }
         int iposLabel = indexOfLine(lines, "ipos", blockStart);
         if (iposLabel >= 0 && iposLabel + 1 < lines.size()) {
-            truck.setPosition(parseLegacyWorldTriplet(lines.get(iposLabel + 1)));
+            truck.setPosition(parseLegacyWorldTriplet(document, lines.get(iposLabel + 1)));
         }
         int angleLabel = indexOfLine(lines, "theta,phi,psi", blockStart);
         if (angleLabel >= 0 && angleLabel + 1 < lines.size()) {
@@ -314,9 +507,9 @@ public final class PodTrackLoader {
             TrackBox box = new TrackBox();
             int iposLabel = indexOfLine(lines, "ipos", cursor);
             if (iposLabel >= 0 && iposLabel + 1 < lines.size()) {
-                int[] position = parseLegacyWorldTriplet(lines.get(iposLabel + 1));
+                int[] position = parseLegacyWorldTriplet(document, lines.get(iposLabel + 1));
                 box.setPosition(position);
-                box.setzFraction(parseLegacyZFraction(lines.get(iposLabel + 1), position[2]));
+                box.setzFraction(parseLegacyZFraction(document, lines.get(iposLabel + 1), position[2]));
             }
             int anglesLabel = indexOfLine(lines, "theta,phi,psi", cursor);
             if (anglesLabel >= 0 && anglesLabel + 1 < lines.size()) {
@@ -382,7 +575,7 @@ public final class PodTrackLoader {
         int courseSection = indexOfLine(lines, "*** Course ***");
         if (courseSection >= 0 && courseSection + 2 < lines.size()) {
             int primaryCount = parseLeadingInt(lines.get(courseSection + 2), 0);
-            parseCourseBlocks(lines, courseSection + 3, primaryCount, document.getPrimaryCourse());
+            parseCourseBlocks(document, lines, courseSection + 3, primaryCount, document.getPrimaryCourse());
         }
 
         int extSection = indexOfLine(lines, "@*********** Extended Course Definitions *************");
@@ -398,14 +591,14 @@ public final class PodTrackLoader {
                 break;
             }
             int count = parseLeadingInt(lines.get(cursor + 1), 0);
-            cursor = parseCourseBlocks(lines, cursor + 2, count, course);
+            cursor = parseCourseBlocks(document, lines, cursor + 2, count, course);
             if (!course.getSegments().isEmpty()) {
                 document.getExtendedCourses().add(course);
             }
         }
     }
 
-    private int parseCourseBlocks(List<String> lines, int startCursor, int count, TrackCourse course) {
+    private int parseCourseBlocks(TrackDocument document, List<String> lines, int startCursor, int count, TrackCourse course) {
         int cursor = startCursor;
         for (int i = 0; i < count; i++) {
             cursor = nextBlockStart(lines, cursor);
@@ -415,11 +608,11 @@ public final class PodTrackLoader {
             TrackCourseSegment segment = new TrackCourseSegment();
             int cstartLabel = indexOfLine(lines, "cstart", cursor);
             if (cstartLabel >= 0 && cstartLabel + 1 < lines.size()) {
-                segment.setStart(parseLegacyWorldTriplet(lines.get(cstartLabel + 1)));
+                segment.setStart(parseLegacyWorldTriplet(document, lines.get(cstartLabel + 1)));
             }
             int cendLabel = indexOfLine(lines, "cend", cursor);
             if (cendLabel >= 0 && cendLabel + 1 < lines.size()) {
-                segment.setEnd(parseLegacyWorldTriplet(lines.get(cendLabel + 1)));
+                segment.setEnd(parseLegacyWorldTriplet(document, lines.get(cendLabel + 1)));
             }
             int speedWidthLabel = indexOfLine(lines, "&cSpeedLimit,cTrackWidth", cursor);
             if (speedWidthLabel >= 0 && speedWidthLabel + 1 < lines.size()) {
@@ -541,7 +734,9 @@ public final class PodTrackLoader {
         byte[] ra0 = archive.getEntryBytes(ra0Entry.get());
         byte[] ra1 = archive.getEntryBytes(ra1Entry.get());
         byte[] cl0 = archive.getEntryBytes(cl0Entry.get());
-        if (ra0.length < 65536 || ra1.length < 65536 || cl0.length < 65536 * 12) {
+        int grid = document.getTerrain().getGridSize();
+        int cells = grid * grid;
+        if (ra0.length < cells || ra1.length < cells || cl0.length < cells * 12L) {
             return;
         }
 
@@ -549,12 +744,12 @@ public final class PodTrackLoader {
         document.setRa1(ra1);
         document.getGroundBoxes().clear();
 
-        for (int y = 0; y < 256; y++) {
+        for (int y = 0; y < grid; y++) {
             if ((y & 31) == 0) {
-                progress("Building ground boxes", 43 + Math.round((y / 255.0f) * 7.0f));
+                progress("Building ground boxes", 43 + Math.round((y / (float) Math.max(1, grid - 1)) * 7.0f));
             }
-            for (int x = 0; x < 256; x++) {
-                int index = x + (y << 8);
+            for (int x = 0; x < grid; x++) {
+                int index = x + y * grid;
                 int upper = Byte.toUnsignedInt(ra1[index]);
                 if (upper < 1) {
                     continue;
@@ -711,12 +906,13 @@ public final class PodTrackLoader {
         return -1;
     }
 
-    private int[] parseLegacyWorldTriplet(String value) {
+    private int[] parseLegacyWorldTriplet(TrackDocument document, String value) {
         String[] parts = value.split(",", -1);
         int[] result = new int[3];
+        float verticalDivisor = legacyVerticalDivisor(document);
         if (parts.length >= 3) {
             int x = 2 * (int) parseFloat(parts[0], 0f);
-            int z = (int) (parseFloat(parts[1], 0f) / 2.0f);
+            int z = (int) (parseFloat(parts[1], 0f) / verticalDivisor);
             int y = 2 * (int) parseFloat(parts[2], 0f);
             if (x < 0) {
                 x += 16384;
@@ -731,13 +927,19 @@ public final class PodTrackLoader {
         return result;
     }
 
-    private short parseLegacyZFraction(String value, int wholeZ) {
+    private short parseLegacyZFraction(TrackDocument document, String value, int wholeZ) {
         String[] parts = value.split(",", -1);
         if (parts.length < 2) {
             return 0;
         }
-        float scaledZ = parseFloat(parts[1], 0f) / 2.0f;
+        float scaledZ = parseFloat(parts[1], 0f) / legacyVerticalDivisor(document);
         return (short) (256.0f * (scaledZ - wholeZ));
+    }
+
+    private float legacyVerticalDivisor(TrackDocument document) {
+        // CPR PODs with 16-bit RAW use a taller source height scale in SIT/LVL world triplets.
+        // Dividing the middle component by 4 (instead of 2) keeps boxes/courses aligned to terrain.
+        return document.getTerrain().getRawBytesPerCell() == 2 ? 4.0f : 2.0f;
     }
 
     private float[] parseFloatTriplet(String value) {
@@ -747,6 +949,63 @@ public final class PodTrackLoader {
             result[i] = parseFloat(parts[i], 0f);
         }
         return result;
+    }
+
+    private float[][] readFloatTriplets(List<String> lines, int start, int count) {
+        float[][] result = new float[count][];
+        for (int i = 0; i < count; i++) {
+            result[i] = start + i < lines.size() ? parseFloatTriplet(lines.get(start + i)) : new float[3];
+        }
+        return result;
+    }
+
+    private int[] readIntList(List<String> lines, int start, int count) {
+        int[] result = new int[count];
+        for (int i = 0; i < count && start + i < lines.size(); i++) {
+            result[i] = parseInt(lines.get(start + i), 0);
+        }
+        return result;
+    }
+
+    private float[] readFloatList(List<String> lines, int start, int count) {
+        float[] result = new float[count];
+        for (int i = 0; i < count && start + i < lines.size(); i++) {
+            result[i] = parseFloat(lines.get(start + i), 0f);
+        }
+        return result;
+    }
+
+    private int[] parseIntegerList(String value) {
+        String[] parts = value.split(",", -1);
+        int[] result = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            result[i] = parseInt(parts[i], 0);
+        }
+        return result;
+    }
+
+    private float[] parseFloatList(String value, int maxCount) {
+        String[] parts = value.split(",", -1);
+        int count = Math.min(maxCount, parts.length);
+        float[] result = new float[count];
+        for (int i = 0; i < count; i++) {
+            result[i] = parseFloat(parts[i], 0f);
+        }
+        return result;
+    }
+
+    private int readIntAfterLabel(List<String> lines, int labelIndex, String label, int fallback) {
+        if (labelIndex >= 0 && labelIndex + 1 < lines.size() && label.equals(lines.get(labelIndex))) {
+            return parseInt(lines.get(labelIndex + 1), fallback);
+        }
+        return fallback;
+    }
+
+    private float readFloatAfterLabel(List<String> lines, int labelIndex, String label, float fallback) {
+        if (labelIndex >= 0 && labelIndex + 1 < lines.size() && label.equals(lines.get(labelIndex))) {
+            return parseFloat(lines.get(labelIndex + 1), fallback);
+        }
+        return fallback;
     }
 
     private int[] parseIntegerTriplet(String value, int[] fallback) {
@@ -832,5 +1091,8 @@ public final class PodTrackLoader {
             }
         }
         return -1;
+    }
+
+    private record ParseSurfaceResult(RaceTrackSurface surface, int nextIndex) {
     }
 }

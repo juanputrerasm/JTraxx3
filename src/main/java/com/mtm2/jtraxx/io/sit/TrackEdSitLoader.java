@@ -62,6 +62,7 @@ public final class TrackEdSitLoader {
         Path root = resolveTrackedRoot(sitPath);
         TrackDocument document = new TrackDocument();
         document.setSourceName(sitPath.getFileName().toString());
+        document.setTrackOrigin(TrackDocument.TrackOrigin.MTM2);
         document.setVersionFlags(document.getVersionFlags() | 0x00000001);
         List<String> warnings = new ArrayList<>();
 
@@ -134,6 +135,8 @@ public final class TrackEdSitLoader {
             Path ltePath = resolveCaseTolerant(root.resolve("DATA"), lteFile);
             document.getTerrain().setLteName(lteFile);
             document.getTerrain().setLteData(trimPayload(Files.readAllBytes(ltePath), TERRAIN_SIZE * 7, "LTE", ltePath));
+            TrackDocument.TrackTerrain.applyBlobInference(
+                    document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
 
             document.setSunVector(parseIntegerTriplet(readLine(lvl), document.getSunVector()));
             document.setShadowIntensity(atoiFirst(readLine(lvl)));

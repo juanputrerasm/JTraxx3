@@ -94,6 +94,7 @@ public final class TxxTrackReader {
 
         TrackDocument document = new TrackDocument();
         document.setSourceName(sourceName);
+        document.setTrackOrigin(TrackDocument.TrackOrigin.MTM2);
         // CTrackPOD::LoadBinary reads four strings (comment, prefix, track_name, locale). Some TXX sources store the
         // visible title in the first slot and notes in the third; by default we map first → track name and third →
         // comment. Set -Djtraxx.txx.strictStrings=true for exact C++ field names (first → comment, third → track name).
@@ -279,6 +280,8 @@ public final class TxxTrackReader {
         document.getTerrain().setRawData((flags & TERRAIN_FLAG_RAW) != 0 ? raw : null);
         document.getTerrain().setClrData((flags & TERRAIN_FLAG_CLR) != 0 ? clr : null);
         document.getTerrain().setLteData((flags & TERRAIN_FLAG_LTE) != 0 ? lte : null);
+        TrackDocument.TrackTerrain.applyBlobInference(
+                document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
     }
 
     private void decodeRunLengthPlane(LegacyBinaryReader reader, byte[] target, int stride, int planeOffset)

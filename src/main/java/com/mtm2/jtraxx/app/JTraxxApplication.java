@@ -203,6 +203,10 @@ public final class JTraxxApplication {
                 .append(document.getSounds().size())
                 .append(", groundBoxes=")
                 .append(document.getGroundBoxes().size())
+                .append(", raceTrackSurfaces=")
+                .append(document.getRaceTrackSurfaces().size())
+                .append(", raceTrackTextures=")
+                .append(document.getRaceTrackTextures().size())
                 .append(", arena=")
                 .append(document.getArena().isArena());
         if (renderOutput != null) {
@@ -245,9 +249,9 @@ public final class JTraxxApplication {
                     ? ViewportDefinition.focusedOnGridSpan(
                             options.renderWidth(),
                             options.renderHeight(),
-                            ViewportDefinition.TRACK_WORLD_SIZE / 2,
-                            ViewportDefinition.TRACK_WORLD_SIZE / 2,
-                            256,
+                            document.trackWorldExtent() / 2,
+                            document.trackWorldExtent() / 2,
+                            document.terrainGridCells(),
                             ViewportDefinition.TerrainDisplayMode.GRID_TEXTURED,
                             ViewportDefinition.EditorMode.FULL,
                             true,

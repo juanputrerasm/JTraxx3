@@ -25,8 +25,37 @@ import java.util.Map;
  * a navigable perspective wireframe viewport.
  */
 public final class SoftwareMapRenderer implements MapRenderer {
+    public enum CprAlignmentMode {
+        FORCE_ZERO,
+        MTM_HIGH_NIBBLE,
+        CPR_LOW_NIBBLE,
+        CPR_HIGH_NIBBLE
+    }
 
-    private static final int TERRAIN_GRID_SIZE = 256;
+    public enum CprTextureIndexMode {
+        LOW12_SAFE_FALLBACK,
+        LOW12_ONLY,
+        LOW8_ONLY,
+        HIGH8_ONLY,
+        SWAPPED12_ONLY,
+        HIGH12_SHIFT4
+    }
+
+    public enum CprTextureIndexMaskMode {
+        NONE,
+        CLEAR_BIT11,
+        CLEAR_BIT10,
+        CLEAR_BITS10_11
+    }
+
+    public enum CprAlignmentTransformMode {
+        IDENTITY,
+        ROTATE_ONLY,
+        MIRROR_ONLY,
+        SWAP_ROT_MIRROR,
+        XOR_MIRROR
+    }
+
     private static final int LTE_STRIDE = 7;
     private static final float ALTITUDE_SCALE = 3.0f;
     private static final float NEAR_CLIP = 32.0f;
@@ -102,12 +131,28 @@ public final class SoftwareMapRenderer implements MapRenderer {
     private ViewportDefinition.WaterRenderStyle topDownTerrainCacheWaterStyle;
     private float topDownTerrainCacheGamma = 1.0f;
 
+    /** Set at the start of each {@link #render}; replaces the old fixed 256×256 assumption. */
+    private int renderTerrainGridCells = 256;
+    private int renderTrackWorldExtent = 256 * 64;
+
     private TrackDocument textureArgbDocument;
     private int textureArgbPaletteFingerprint;
     private final IdentityHashMap<TrackTexture, int[]> textureArgbByTexture = new IdentityHashMap<>();
+    private final IdentityHashMap<TrackTexture, int[][]> terrainTexturePixelTablesByTexture = new IdentityHashMap<>();
+    private CprAlignmentMode cprAlignmentMode = CprAlignmentMode.MTM_HIGH_NIBBLE;
+    private CprTextureIndexMode cprTextureIndexMode = CprTextureIndexMode.LOW12_SAFE_FALLBACK;
+    private CprAlignmentTransformMode cprAlignmentTransformMode = CprAlignmentTransformMode.IDENTITY;
+    private CprTextureIndexMaskMode cprTextureIndexMaskMode = CprTextureIndexMaskMode.NONE;
 
     @Override
     public RenderFrame render(TrackDocument document, ViewportDefinition viewport) {
+        int g = document.getTerrain().getGridSize();
+        if (g < 8 || g > 2048) {
+            g = 256;
+        }
+        renderTerrainGridCells = g;
+        renderTrackWorldExtent = g * ViewportDefinition.GRID_CELL_SIZE;
+
         int width = Math.max(1, viewport.width());
         int height = Math.max(1, viewport.height());
         int[] pixels = new int[width * height];
@@ -130,10 +175,63 @@ public final class SoftwareMapRenderer implements MapRenderer {
      */
     public void invalidateTextureArgbCaches() {
         textureArgbByTexture.clear();
+        terrainTexturePixelTablesByTexture.clear();
         textureArgbDocument = null;
         textureArgbPaletteFingerprint = 0;
         topDownTerrainCachePixels = null;
         topDownTerrainCacheContentStamp = 0L;
+    }
+
+    public CprAlignmentMode getCprAlignmentMode() {
+        return cprAlignmentMode;
+    }
+
+    public void setCprAlignmentMode(CprAlignmentMode mode) {
+        CprAlignmentMode next = mode != null ? mode : CprAlignmentMode.FORCE_ZERO;
+        if (next == cprAlignmentMode) {
+            return;
+        }
+        cprAlignmentMode = next;
+        invalidateTextureArgbCaches();
+    }
+
+    public CprTextureIndexMode getCprTextureIndexMode() {
+        return cprTextureIndexMode;
+    }
+
+    public void setCprTextureIndexMode(CprTextureIndexMode mode) {
+        CprTextureIndexMode next = mode != null ? mode : CprTextureIndexMode.LOW12_SAFE_FALLBACK;
+        if (next == cprTextureIndexMode) {
+            return;
+        }
+        cprTextureIndexMode = next;
+        invalidateTextureArgbCaches();
+    }
+
+    public CprAlignmentTransformMode getCprAlignmentTransformMode() {
+        return cprAlignmentTransformMode;
+    }
+
+    public void setCprAlignmentTransformMode(CprAlignmentTransformMode mode) {
+        CprAlignmentTransformMode next = mode != null ? mode : CprAlignmentTransformMode.IDENTITY;
+        if (next == cprAlignmentTransformMode) {
+            return;
+        }
+        cprAlignmentTransformMode = next;
+        invalidateTextureArgbCaches();
+    }
+
+    public CprTextureIndexMaskMode getCprTextureIndexMaskMode() {
+        return cprTextureIndexMaskMode;
+    }
+
+    public void setCprTextureIndexMaskMode(CprTextureIndexMaskMode mode) {
+        CprTextureIndexMaskMode next = mode != null ? mode : CprTextureIndexMaskMode.NONE;
+        if (next == cprTextureIndexMaskMode) {
+            return;
+        }
+        cprTextureIndexMaskMode = next;
+        invalidateTextureArgbCaches();
     }
 
     private static void applyDisplayGamma(int[] pixels, float gamma) {
@@ -214,11 +312,13 @@ public final class SoftwareMapRenderer implements MapRenderer {
         PerspectiveCamera camera = PerspectiveCamera.fromViewport(viewport, width, height);
         Map<String, Integer> modelTextureColors = buildRepresentativeTextureColors(document.getModelTextures(), palette);
         Map<String, TrackTexture> modelTexturesByName = indexTextures(document.getModelTextures());
+        Map<String, Integer> terrainTextureColors = buildRepresentativeTextureColors(document.getTextures(), palette);
 
         if (viewport.showBackdrop()) {
             fillBackdropPerspective(document, pixels, width, height, camera, modelTextureColors, modelTexturesByName, palette);
         }
         renderTerrainPerspective(document, viewport, pixels, depthBuffer, width, height, camera, palette);
+        renderRaceTrackLayerPerspective(document, viewport, pixels, depthBuffer, width, height, camera, terrainTextureColors);
         if (viewport.showWater()
                 && viewport.waterRenderStyle() == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID
                 && document.getWaterLevel() > 0) {
@@ -337,12 +437,12 @@ public final class SoftwareMapRenderer implements MapRenderer {
                     continue;
                 }
 
-                int gx = clamp(worldX / ViewportDefinition.GRID_CELL_SIZE, 0, TERRAIN_GRID_SIZE - 1);
-                int gy = clamp(worldY / ViewportDefinition.GRID_CELL_SIZE, 0, TERRAIN_GRID_SIZE - 1);
+                int gx = clamp(worldX / ViewportDefinition.GRID_CELL_SIZE, 0, renderTerrainGridCells - 1);
+                int gy = clamp(worldY / ViewportDefinition.GRID_CELL_SIZE, 0, renderTerrainGridCells - 1);
                 int localX = worldX & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int localY = worldY & (ViewportDefinition.GRID_CELL_SIZE - 1);
 
-                int terrainIndex = gx + gy * TERRAIN_GRID_SIZE;
+                int terrainIndex = gx + gy * renderTerrainGridCells;
                 pixels[py * width + px] = usesTerrainTextures(viewport)
                         ? sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY)
                         : terrainFillColor(document, viewport, palette, raw, clr, lte, terrainIndex);
@@ -367,10 +467,11 @@ public final class SoftwareMapRenderer implements MapRenderer {
         byte[] clr = document.getTerrain().getClrData();
         byte[] lte = document.getTerrain().getLteData();
         int farClip = Math.max(ViewportDefinition.GRID_CELL_SIZE * 8, viewport.farClipWorld());
-        int minGridX = clamp((viewport.cameraWorldX() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
-        int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
-        int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
-        int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
+        int maxCell = renderTerrainGridCells - 1;
+        int minGridX = clamp((viewport.cameraWorldX() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
+        int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
+        int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
+        int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
         int meshStep = effectivePerspectiveTerrainMeshStep(viewport, farClip);
         boolean drawGrid = showTerrainGrid(viewport);
         int edgeColor = viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY
@@ -392,15 +493,15 @@ public final class SoftwareMapRenderer implements MapRenderer {
                         continue;
                     }
                 }
-                Vec3 a = terrainPoint(raw, gx, gy);
-                Vec3 b = terrainPoint(raw, Math.min(255, gx + meshStep), gy);
-                Vec3 c = terrainPoint(raw, gx, Math.min(255, gy + meshStep));
-                Vec3 d = terrainPoint(raw, Math.min(255, gx + meshStep), Math.min(255, gy + meshStep));
+                Vec3 a = terrainPoint(document, raw, gx, gy);
+                Vec3 b = terrainPoint(document, raw, Math.min(maxCell, gx + meshStep), gy);
+                Vec3 c = terrainPoint(document, raw, gx, Math.min(maxCell, gy + meshStep));
+                Vec3 d = terrainPoint(document, raw, Math.min(maxCell, gx + meshStep), Math.min(maxCell, gy + meshStep));
                 if (!terrainQuadMayBeVisible(camera, a, b, c, d, width, height)) {
                     continue;
                 }
 
-                int terrainIndex = clamp(gx, 0, 255) + clamp(gy, 0, 255) * TERRAIN_GRID_SIZE;
+                int terrainIndex = clamp(gx, 0, maxCell) + clamp(gy, 0, maxCell) * renderTerrainGridCells;
                 int fillColor = viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY
                         ? TRAXX_WIRE_FILL
                         : terrainFillColor(document, viewport, palette, raw, clr, lte, terrainIndex);
@@ -471,23 +572,24 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
         float waterZ = waterLevel * ALTITUDE_SCALE;
         int farClip = Math.max(ViewportDefinition.GRID_CELL_SIZE * 8, viewport.farClipWorld());
-        int minGridX = clamp((viewport.cameraWorldX() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
-        int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
-        int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, 254);
-        int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, 255);
-        float worldMax = ViewportDefinition.TRACK_WORLD_SIZE;
+        int maxCell = renderTerrainGridCells - 1;
+        int minGridX = clamp((viewport.cameraWorldX() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
+        int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
+        int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
+        int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
+        float worldMax = renderTrackWorldExtent;
         float y0 = Math.max(0, minGridY * (float) ViewportDefinition.GRID_CELL_SIZE);
         float y1 = Math.min(worldMax, (maxGridY + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
         float x0 = Math.max(0, minGridX * (float) ViewportDefinition.GRID_CELL_SIZE);
         float x1 = Math.min(worldMax, (maxGridX + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
 
-        for (int gx = minGridX; gx <= maxGridX + 1 && gx <= 255; gx++) {
+        for (int gx = minGridX; gx <= maxGridX + 1 && gx <= maxCell; gx++) {
             float wx = gx * (float) ViewportDefinition.GRID_CELL_SIZE;
             drawWorldLineDepthTested(
                     pixels, depthBuffer, width, height, camera,
                     new Vec3(wx, y0, waterZ), new Vec3(wx, y1, waterZ), FLAT_WATER_PLANE_GRID);
         }
-        for (int gy = minGridY; gy <= maxGridY + 1 && gy <= 255; gy++) {
+        for (int gy = minGridY; gy <= maxGridY + 1 && gy <= maxCell; gy++) {
             float wy = gy * (float) ViewportDefinition.GRID_CELL_SIZE;
             drawWorldLineDepthTested(
                     pixels, depthBuffer, width, height, camera,
@@ -604,6 +706,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
         h = h * 31 + (clr == null ? 0 : Arrays.hashCode(clr));
         byte[] lte = document.getTerrain().getLteData();
         h = h * 31 + (lte == null ? 0 : Arrays.hashCode(lte));
+        h = h * 31 + document.getTerrain().getGridSize();
+        h = h * 31 + document.getTerrain().getRawBytesPerCell();
         h = h * 31 + document.getTextures().size();
         for (TrackTexture texture : document.getTextures()) {
             h = h * 31 + System.identityHashCode(texture);
@@ -623,6 +727,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
         int fingerprint = texturePaletteFingerprint(document.getPalette().getActData(), palette);
         if (document != textureArgbDocument || fingerprint != textureArgbPaletteFingerprint) {
             textureArgbByTexture.clear();
+            terrainTexturePixelTablesByTexture.clear();
             textureArgbDocument = document;
             textureArgbPaletteFingerprint = fingerprint;
         }
@@ -1037,11 +1142,14 @@ public final class SoftwareMapRenderer implements MapRenderer {
         drawCenteredText(pixels, width, height, (tipX + leftX + rightX) / 3, (tipY + leftY + rightY) / 3, label, TRUCK_TEXT);
     }
 
-    private Vec3 terrainPoint(byte[] raw, int gx, int gy) {
-        int x = clamp(gx, 0, 255) * ViewportDefinition.GRID_CELL_SIZE;
-        int y = clamp(gy, 0, 255) * ViewportDefinition.GRID_CELL_SIZE;
-        int index = clamp(gx, 0, 255) + clamp(gy, 0, 255) * TERRAIN_GRID_SIZE;
-        float z = index < raw.length ? ALTITUDE_SCALE * Byte.toUnsignedInt(raw[index]) : 0.0f;
+    private Vec3 terrainPoint(TrackDocument document, byte[] raw, int gx, int gy) {
+        int maxCell = renderTerrainGridCells - 1;
+        int x = clamp(gx, 0, maxCell) * ViewportDefinition.GRID_CELL_SIZE;
+        int y = clamp(gy, 0, maxCell) * ViewportDefinition.GRID_CELL_SIZE;
+        int index = clamp(gx, 0, maxCell) + clamp(gy, 0, maxCell) * renderTerrainGridCells;
+        float z = raw != null && document.getTerrain().isRawCellSampleable(index)
+                ? ALTITUDE_SCALE * document.getTerrain().sampleLegacyHeightWhole(index)
+                : 0.0f;
         return new Vec3(x, y, z);
     }
 
@@ -1070,16 +1178,19 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int terrainIndex,
             int localX,
             int localY) {
-        int textureIndex = readTextureIndex(clr, terrainIndex);
-        int textureAlignment = readTextureAlignment(clr, terrainIndex);
+        int textureIndex = readTextureIndex(document, clr, terrainIndex);
+        int textureAlignment = effectiveTerrainTextureAlignment(document, clr, terrainIndex);
         int argb = sampleTextureColor(document.getTextures(), textureIndex, localX, localY, textureAlignment, palette);
         if (argb == 0) {
-            int heightSample = raw != null && terrainIndex < raw.length ? Byte.toUnsignedInt(raw[terrainIndex]) : 0;
+            int heightSample = raw != null && document.getTerrain().isRawCellSampleable(terrainIndex)
+                    ? document.getTerrain().sampleHeightByte(terrainIndex)
+                    : 0;
             int fallbackIndex = (textureIndex >= 0 && textureIndex < palette.length) ? textureIndex : heightSample;
             argb = palette[clamp(fallbackIndex, 0, palette.length - 1)];
         }
 
-        if (lte != null && lte.length >= ((terrainIndex + 1) * LTE_STRIDE)) {
+        boolean useLegacyLteLighting = document.getTerrain().getRawBytesPerCell() != 2;
+        if (useLegacyLteLighting && lte != null && lte.length >= ((terrainIndex + 1) * LTE_STRIDE)) {
             int light = Byte.toUnsignedInt(lte[terrainIndex * LTE_STRIDE]);
             argb = modulateColor(argb, 0.35f + (light / 255.0f) * 0.65f);
         }
@@ -1096,11 +1207,15 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int localX,
             int localY,
             int argb) {
-        if (!viewport.showWater() || document.getWaterLevel() <= 0 || raw == null || terrainIndex >= raw.length) {
+        if (!viewport.showWater()
+                || document.getWaterLevel() <= 0
+                || raw == null
+                || !document.getTerrain().isRawCellSampleable(terrainIndex)) {
             return argb;
         }
-        int terrainHeight = Byte.toUnsignedInt(raw[terrainIndex]);
-        if (terrainHeight > document.getWaterLevel()) {
+        float terrainZ = ALTITUDE_SCALE * document.getTerrain().sampleLegacyHeightWhole(terrainIndex);
+        float waterZ = ALTITUDE_SCALE * document.getWaterLevel();
+        if (terrainZ > waterZ) {
             return argb;
         }
         if (viewport.waterRenderStyle() == ViewportDefinition.WaterRenderStyle.FLAT_BLUE_GRID) {
@@ -1136,15 +1251,86 @@ public final class SoftwareMapRenderer implements MapRenderer {
             return 0;
         }
 
-        TextureCoordinate uv = alignedTerrainTextureCoordinate(localX, localY, width, height, textureAlignment);
-        int u = clamp(Math.round(uv.u()), 0, width - 1);
-        int v = clamp(Math.round(uv.v()), 0, height - 1);
+        int[] terrainTexturePixels = terrainTexturePixelTable(texture, textureAlignment);
+        int uv = terrainTexturePixels[
+                clamp(localX, 0, ViewportDefinition.GRID_CELL_SIZE - 1)
+                        + clamp(localY, 0, ViewportDefinition.GRID_CELL_SIZE - 1) * ViewportDefinition.GRID_CELL_SIZE];
+        int u = uv & 0xFFFF;
+        int v = (uv >>> 16) & 0xFFFF;
         int[] argbTex = getCachedTextureArgb(texture);
         if (argbTex != null) {
             return argbTex[u + v * width];
         }
         int paletteIndex = Byte.toUnsignedInt(data[u + v * width]);
         return palette[clamp(paletteIndex, 0, palette.length - 1)];
+    }
+
+    private int[] terrainTexturePixelTable(TrackTexture texture, int alignment) {
+        int slot = (alignment >>> 12) & 0x0F;
+        int[][] tables = terrainTexturePixelTablesByTexture.get(texture);
+        if (tables == null) {
+            tables = new int[16][];
+            terrainTexturePixelTablesByTexture.put(texture, tables);
+        }
+        int[] table = tables[slot];
+        if (table == null) {
+            table = new int[ViewportDefinition.GRID_CELL_SIZE * ViewportDefinition.GRID_CELL_SIZE];
+            for (int y = 0; y < ViewportDefinition.GRID_CELL_SIZE; y++) {
+                for (int x = 0; x < ViewportDefinition.GRID_CELL_SIZE; x++) {
+                    table[x + y * ViewportDefinition.GRID_CELL_SIZE] =
+                            alignedTerrainTexturePixel(x, y, texture.getWidth(), texture.getHeight(), alignment);
+                }
+            }
+            tables[slot] = table;
+        }
+        return table;
+    }
+
+    private int alignedTerrainTexturePixel(
+            int localX,
+            int localY,
+            int textureWidth,
+            int textureHeight,
+            int alignment) {
+        int maxU = textureWidth >= 256 ? Math.min(253, textureWidth - 1) : Math.min(62, textureWidth - 1);
+        int maxV = textureHeight >= 256 ? Math.min(253, textureHeight - 1) : Math.min(62, textureHeight - 1);
+        int minU = Math.min(2, maxU);
+        int minV = Math.min(2, maxV);
+
+        int c0 = transformTextureCornerIndex(0, alignment);
+        int c1 = transformTextureCornerIndex(1, alignment);
+        int c2 = transformTextureCornerIndex(2, alignment);
+        int c3 = transformTextureCornerIndex(3, alignment);
+        int u0 = terrainCornerU(c0, minU, maxU);
+        int v0 = terrainCornerV(c0, minV, maxV);
+        int u1 = terrainCornerU(c1, minU, maxU);
+        int v1 = terrainCornerV(c1, minV, maxV);
+        int u2 = terrainCornerU(c2, minU, maxU);
+        int v2 = terrainCornerV(c2, minV, maxV);
+        int u3 = terrainCornerU(c3, minU, maxU);
+        int v3 = terrainCornerV(c3, minV, maxV);
+
+        int sx = clamp(localX, 0, ViewportDefinition.GRID_CELL_SIZE - 1);
+        int sy = clamp(localY, 0, ViewportDefinition.GRID_CELL_SIZE - 1);
+        int topU = lerpTextureCoordinate(u0, u1, sx);
+        int topV = lerpTextureCoordinate(v0, v1, sx);
+        int bottomU = lerpTextureCoordinate(u3, u2, sx);
+        int bottomV = lerpTextureCoordinate(v3, v2, sx);
+        int u = clamp(lerpTextureCoordinate(topU, bottomU, sy), 0, textureWidth - 1);
+        int v = clamp(lerpTextureCoordinate(topV, bottomV, sy), 0, textureHeight - 1);
+        return (v << 16) | u;
+    }
+
+    private static int terrainCornerU(int corner, int minU, int maxU) {
+        return corner == 1 || corner == 2 ? maxU : minU;
+    }
+
+    private static int terrainCornerV(int corner, int minV, int maxV) {
+        return corner == 0 || corner == 1 ? maxV : minV;
+    }
+
+    private static int lerpTextureCoordinate(int start, int end, int amount64) {
+        return Math.round(start + (end - start) * (amount64 / (float) (ViewportDefinition.GRID_CELL_SIZE - 1)));
     }
 
     private int readTextureIndex(byte[] clr, int terrainIndex) {
@@ -1159,6 +1345,50 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return value & 0x0FFF;
     }
 
+    private int readTextureIndex(TrackDocument document, byte[] clr, int terrainIndex) {
+        int normal = readTextureIndex(clr, terrainIndex);
+        if (document.getTerrain().getRawBytesPerCell() != 2 || clr == null) {
+            return normal;
+        }
+        int offset = terrainIndex * 2;
+        if (offset + 1 >= clr.length) {
+            return normal;
+        }
+        int lo = Byte.toUnsignedInt(clr[offset]);
+        int hi = Byte.toUnsignedInt(clr[offset + 1]);
+        int swapped = (hi | (lo << 8)) & 0x0FFF;
+        int high12 = ((lo | (hi << 8)) >>> 4) & 0x0FFF;
+        int textureCount = document.getTextures().size();
+        if (textureCount < 1) {
+            return normal;
+        }
+        int decoded = switch (cprTextureIndexMode) {
+            case LOW12_ONLY -> normal;
+            case LOW8_ONLY -> lo;
+            case HIGH8_ONLY -> hi;
+            case SWAPPED12_ONLY -> swapped;
+            case HIGH12_SHIFT4 -> high12;
+            case LOW12_SAFE_FALLBACK -> {
+                boolean normalValid = normal >= 0 && normal < textureCount;
+                boolean swappedValid = swapped >= 0 && swapped < textureCount;
+                if (!normalValid && swappedValid) {
+                    yield swapped;
+                }
+                yield normal;
+            }
+        };
+        return applyCprTextureIndexMask(decoded);
+    }
+
+    private int applyCprTextureIndexMask(int index) {
+        return switch (cprTextureIndexMaskMode) {
+            case NONE -> index;
+            case CLEAR_BIT11 -> index & ~0x0800;
+            case CLEAR_BIT10 -> index & ~0x0400;
+            case CLEAR_BITS10_11 -> index & ~0x0C00;
+        };
+    }
+
     private int readTextureAlignment(byte[] clr, int terrainIndex) {
         if (clr == null) {
             return 0;
@@ -1169,6 +1399,134 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
         int value = Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
         return value & 0xF000;
+    }
+
+    private int effectiveTerrainTextureAlignment(TrackDocument document, byte[] clr, int terrainIndex) {
+        int alignment = readTextureAlignment(clr, terrainIndex);
+        if (document.getTerrain().getRawBytesPerCell() == 2) {
+            if (clr == null) {
+                return 0;
+            }
+            int offset = terrainIndex * 2;
+            if (offset + 1 >= clr.length) {
+                return 0;
+            }
+            int lo = Byte.toUnsignedInt(clr[offset]);
+            int hi = Byte.toUnsignedInt(clr[offset + 1]);
+            int value = lo | (hi << 8);
+            int base = switch (cprAlignmentMode) {
+                case MTM_HIGH_NIBBLE -> alignment;
+                case CPR_LOW_NIBBLE -> (value & 0x000F) << 12;
+                case CPR_HIGH_NIBBLE -> (value & 0xF000);
+                case FORCE_ZERO -> 0;
+            };
+            return applyCprAlignmentTransform(base);
+        }
+        return alignment;
+    }
+
+    private int applyCprAlignmentTransform(int alignment) {
+        int rot = (alignment >>> 14) & 0x3;
+        int mirror = (alignment >>> 12) & 0x3;
+        int mappedRot = rot;
+        int mappedMirror = mirror;
+        switch (cprAlignmentTransformMode) {
+            case ROTATE_ONLY -> mappedMirror = 0;
+            case MIRROR_ONLY -> mappedRot = 0;
+            case SWAP_ROT_MIRROR -> {
+                mappedRot = mirror;
+                mappedMirror = rot;
+            }
+            case XOR_MIRROR -> mappedMirror = mirror ^ 0x3;
+            case IDENTITY -> {
+                // keep as-is
+            }
+        }
+        return ((mappedRot & 0x3) << 14) | ((mappedMirror & 0x3) << 12);
+    }
+
+    private void renderRaceTrackLayerPerspective(
+            TrackDocument document,
+            ViewportDefinition viewport,
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            PerspectiveCamera camera,
+            Map<String, Integer> textureColors) {
+        if (document.getRaceTrackSurfaces().size() < 2 || viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY) {
+            return;
+        }
+        float zBias = 8.0f;
+        for (int i = 0; i + 1 < document.getRaceTrackSurfaces().size(); i++) {
+            TrackDocument.RaceTrackSurface a = document.getRaceTrackSurfaces().get(i);
+            TrackDocument.RaceTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
+            float[][] aPts = a.getPoints();
+            float[][] bPts = b.getPoints();
+            if (aPts == null || bPts == null) {
+                continue;
+            }
+            int laneCount = Math.min(aPts.length, bPts.length) - 1;
+            if (laneCount < 1) {
+                continue;
+            }
+            for (int lane = 0; lane < laneCount; lane++) {
+                Vec3 a0 = raceTrackPoint(document, aPts[lane], zBias);
+                Vec3 a1 = raceTrackPoint(document, aPts[lane + 1], zBias);
+                Vec3 b0 = raceTrackPoint(document, bPts[lane], zBias);
+                Vec3 b1 = raceTrackPoint(document, bPts[lane + 1], zBias);
+                int color = raceTrackSegmentColor(document, a, lane, textureColors);
+                fillWorldTriangle(pixels, depthBuffer, width, height, camera, a0, b0, b1, color);
+                fillWorldTriangle(pixels, depthBuffer, width, height, camera, a0, b1, a1, color);
+            }
+        }
+    }
+
+    private Vec3 raceTrackPoint(TrackDocument document, float[] point, float zBias) {
+        if (point == null || point.length < 3) {
+            return new Vec3(0, 0, zBias);
+        }
+        int[] world = raceTrackWorldTriplet(document, point);
+        return new Vec3(world[0], world[1], ALTITUDE_SCALE * world[2] + zBias);
+    }
+
+    private int[] raceTrackWorldTriplet(TrackDocument document, float[] point) {
+        int wx = 2 * (int) point[0];
+        int wy = 2 * (int) point[2];
+        if (wx < 0) {
+            wx += 16384;
+        }
+        if (wy < 0) {
+            wy += 16384;
+        }
+        float zDivisor = document.getTerrain().getRawBytesPerCell() == 2 ? 4.0f : 2.0f;
+        int wz = (int) (point[1] / zDivisor);
+        return new int[] { wx, wy, wz };
+    }
+
+    private int raceTrackSegmentColor(
+            TrackDocument document,
+            TrackDocument.RaceTrackSurface surface,
+            int segmentIndex,
+            Map<String, Integer> textureColors) {
+        int[] textureIndexes = surface.getTextureIndexes();
+        if (textureIndexes != null && segmentIndex >= 0 && segmentIndex < textureIndexes.length) {
+            int idx = textureIndexes[segmentIndex];
+            if (idx >= 0 && idx < document.getRaceTrackTextures().size()) {
+                String name = document.getRaceTrackTextures().get(idx).getName();
+                Integer color = textureColors.get(normalizeName(name));
+                if (color != null) {
+                    return color;
+                }
+            }
+        }
+        int[] segmentTypes = surface.getSegmentTypes();
+        int type = (segmentTypes != null && segmentIndex >= 0 && segmentIndex < segmentTypes.length) ? segmentTypes[segmentIndex] : 0;
+        return switch (type) {
+            case 1 -> 0xFF5C5C62;
+            case 2 -> 0xFF8B8B91;
+            default -> 0xFF717178;
+        };
     }
 
     private TextureCoordinate alignedTerrainTextureCoordinate(
@@ -1259,14 +1617,14 @@ public final class SoftwareMapRenderer implements MapRenderer {
         if (ra0 == null || groundBox.getWidth() != 1 || groundBox.getHeight() != 1) {
             return true;
         }
-        if (groundBox.getX() < 0 || groundBox.getX() >= TERRAIN_GRID_SIZE || groundBox.getY() < 0 || groundBox.getY() >= TERRAIN_GRID_SIZE) {
+        if (groundBox.getX() < 0 || groundBox.getX() >= renderTerrainGridCells || groundBox.getY() < 0 || groundBox.getY() >= renderTerrainGridCells) {
             return true;
         }
         return Byte.toUnsignedInt(ra0[groundBox.getX() + (groundBox.getY() << 8)]) > 0;
     }
 
     private boolean groundBoxCovers(byte[] ra0, byte[] ra1, int x, int y, TrackGroundBox groundBox) {
-        if (x < 0 || x >= TERRAIN_GRID_SIZE || y < 0 || y >= TERRAIN_GRID_SIZE) {
+        if (x < 0 || x >= renderTerrainGridCells || y < 0 || y >= renderTerrainGridCells) {
             return false;
         }
         int index = x + (y << 8);
@@ -2507,11 +2865,11 @@ public final class SoftwareMapRenderer implements MapRenderer {
                     continue;
                 }
 
-                int gx = clamp(worldX / ViewportDefinition.GRID_CELL_SIZE, 0, TERRAIN_GRID_SIZE - 1);
-                int gy = clamp(worldY / ViewportDefinition.GRID_CELL_SIZE, 0, TERRAIN_GRID_SIZE - 1);
+                int gx = clamp(worldX / ViewportDefinition.GRID_CELL_SIZE, 0, renderTerrainGridCells - 1);
+                int gy = clamp(worldY / ViewportDefinition.GRID_CELL_SIZE, 0, renderTerrainGridCells - 1);
                 int localX = worldX & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int localY = worldY & (ViewportDefinition.GRID_CELL_SIZE - 1);
-                int terrainIndex = gx + gy * TERRAIN_GRID_SIZE;
+                int terrainIndex = gx + gy * renderTerrainGridCells;
                 pixels[index] = sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY);
                 depthBuffer[index] = depth;
             }
@@ -2562,9 +2920,9 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
     private boolean isTrackWorldCoordinate(int worldX, int worldY) {
         return worldX >= 0
-                && worldX < ViewportDefinition.TRACK_WORLD_SIZE
+                && worldX < renderTrackWorldExtent
                 && worldY >= 0
-                && worldY < ViewportDefinition.TRACK_WORLD_SIZE;
+                && worldY < renderTrackWorldExtent;
     }
 
     private boolean hasModelGeometry(TrackModel model) {

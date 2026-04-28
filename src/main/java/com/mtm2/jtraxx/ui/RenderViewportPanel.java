@@ -9,8 +9,10 @@ import java.awt.RenderingHints;
 import java.awt.BasicStroke;
 import java.awt.Polygon;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.Font;
 import javax.swing.JPanel;
 
 /**
@@ -22,9 +24,13 @@ final class RenderViewportPanel extends JPanel {
     private SelectionOverlay selectionOverlay;
     private DirectionOverlay directionOverlay;
     private CellOverlay cellOverlay;
+    private CourseEditOverlay courseEditOverlay;
+    private TerrainEditOverlay terrainEditOverlay;
     private FrameClickListener frameClickListener;
     private FrameHoverListener frameHoverListener;
     private FramePopupListener framePopupListener;
+    private FrameDragListener frameDragListener;
+    private boolean frameDragActive;
     private boolean selectionOverlayVisible = true;
     private final boolean scaleToFit;
 
@@ -53,6 +59,8 @@ final class RenderViewportPanel extends JPanel {
                 }
                 if (event.isPopupTrigger() && framePopupListener != null) {
                     framePopupListener.onFramePopup(point.x(), point.y(), event.getX(), event.getY());
+                } else if (frameDragListener != null && frameDragListener.onFrameDragStart(point.x(), point.y())) {
+                    frameDragActive = true;
                 } else if (frameClickListener != null) {
                     frameClickListener.onFrameClick(point.x(), point.y());
                 }
@@ -61,6 +69,12 @@ final class RenderViewportPanel extends JPanel {
             @Override
             public void mouseReleased(MouseEvent event) {
                 FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                if (frameDragActive && frameDragListener != null) {
+                    if (point != null) {
+                        frameDragListener.onFrameDragEnd(point.x(), point.y());
+                    }
+                    frameDragActive = false;
+                }
                 if (point != null && event.isPopupTrigger() && framePopupListener != null) {
                     framePopupListener.onFramePopup(point.x(), point.y(), event.getX(), event.getY());
                 }
@@ -81,20 +95,22 @@ final class RenderViewportPanel extends JPanel {
 
             @Override
             public void mouseDragged(MouseEvent event) {
-                if (frameClickListener != null) {
-                    FramePoint point = panelToFramePoint(event.getX(), event.getY());
-                    if (point != null) {
+                FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                if (point != null && frameDragActive && frameDragListener != null) {
+                    frameDragListener.onFrameDrag(point.x(), point.y());
+                } else if (point != null && frameClickListener != null) {
                         frameClickListener.onFrameClick(point.x(), point.y());
-                    }
                 }
             }
         });
     }
 
     void setFrame(RenderFrame frame) {
-        BufferedImage next = new BufferedImage(frame.width(), frame.height(), BufferedImage.TYPE_INT_ARGB);
-        next.setRGB(0, 0, frame.width(), frame.height(), frame.argbPixels(), 0, frame.width());
-        image = next;
+        if (image == null || image.getWidth() != frame.width() || image.getHeight() != frame.height()) {
+            image = new BufferedImage(frame.width(), frame.height(), BufferedImage.TYPE_INT_ARGB);
+        }
+        int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        System.arraycopy(frame.argbPixels(), 0, target, 0, Math.min(target.length, frame.argbPixels().length));
         repaint();
     }
 
@@ -135,6 +151,46 @@ final class RenderViewportPanel extends JPanel {
         repaint();
     }
 
+    void setCourseEditOverlay(
+            Integer startX,
+            Integer startY,
+            Integer endX,
+            Integer endY,
+            String label,
+            CourseEditHandle activeHandle) {
+        if (startX == null || startY == null || endX == null || endY == null || label == null) {
+            courseEditOverlay = null;
+        } else {
+            courseEditOverlay = new CourseEditOverlay(startX, startY, endX, endY, label, activeHandle);
+        }
+        repaint();
+    }
+
+    void setTerrainEditOverlay(
+            int[] lineX1,
+            int[] lineY1,
+            int[] lineX2,
+            int[] lineY2,
+            int[] labelX,
+            int[] labelY,
+            String[] labelText,
+            Color[] labelColor) {
+        if (lineX1 == null || lineY1 == null || lineX2 == null || lineY2 == null) {
+            terrainEditOverlay = null;
+        } else {
+            terrainEditOverlay = new TerrainEditOverlay(
+                    lineX1.clone(),
+                    lineY1.clone(),
+                    lineX2.clone(),
+                    lineY2.clone(),
+                    labelX != null ? labelX.clone() : new int[0],
+                    labelY != null ? labelY.clone() : new int[0],
+                    labelText != null ? labelText.clone() : new String[0],
+                    labelColor != null ? labelColor.clone() : new Color[0]);
+        }
+        repaint();
+    }
+
     void setFrameClickListener(FrameClickListener frameClickListener) {
         this.frameClickListener = frameClickListener;
     }
@@ -145,6 +201,10 @@ final class RenderViewportPanel extends JPanel {
 
     void setFramePopupListener(FramePopupListener framePopupListener) {
         this.framePopupListener = framePopupListener;
+    }
+
+    void setFrameDragListener(FrameDragListener frameDragListener) {
+        this.frameDragListener = frameDragListener;
     }
 
     private FramePoint panelToFramePoint(int panelX, int panelY) {
@@ -190,9 +250,96 @@ final class RenderViewportPanel extends JPanel {
         int drawY = (panelHeight - drawHeight) / 2;
         g2.drawImage(image, drawX, drawY, drawWidth, drawHeight, null);
         paintCellOverlay(g2, drawX, drawY, drawWidth, drawHeight);
+        paintTerrainEditOverlay(g2, drawX, drawY, drawWidth, drawHeight);
+        paintCourseEditOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         paintSelectionOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         paintDirectionOverlay(g2, drawX, drawY, drawWidth, drawHeight);
         g2.dispose();
+    }
+
+    private void paintTerrainEditOverlay(Graphics2D g2, int drawX, int drawY, int drawWidth, int drawHeight) {
+        if (terrainEditOverlay == null || image == null) {
+            return;
+        }
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setStroke(new BasicStroke(1.1f));
+        g2.setColor(Color.YELLOW);
+        int lineCount = Math.min(
+                Math.min(terrainEditOverlay.lineX1().length, terrainEditOverlay.lineY1().length),
+                Math.min(terrainEditOverlay.lineX2().length, terrainEditOverlay.lineY2().length));
+        for (int i = 0; i < lineCount; i++) {
+            int x1 = frameToPanelX(terrainEditOverlay.lineX1()[i], drawX, drawWidth);
+            int y1 = frameToPanelY(terrainEditOverlay.lineY1()[i], drawY, drawHeight);
+            int x2 = frameToPanelX(terrainEditOverlay.lineX2()[i], drawX, drawWidth);
+            int y2 = frameToPanelY(terrainEditOverlay.lineY2()[i], drawY, drawHeight);
+            g2.drawLine(x1, y1, x2, y2);
+        }
+        int labelCount = Math.min(
+                Math.min(terrainEditOverlay.labelX().length, terrainEditOverlay.labelY().length),
+                terrainEditOverlay.labelText().length);
+        for (int i = 0; i < labelCount; i++) {
+            String text = terrainEditOverlay.labelText()[i];
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            int x = frameToPanelX(terrainEditOverlay.labelX()[i], drawX, drawWidth);
+            int y = frameToPanelY(terrainEditOverlay.labelY()[i], drawY, drawHeight);
+            Color color = i < terrainEditOverlay.labelColor().length && terrainEditOverlay.labelColor()[i] != null
+                    ? terrainEditOverlay.labelColor()[i]
+                    : Color.WHITE;
+            g2.setColor(new Color(0, 0, 0, 150));
+            int textWidth = g2.getFontMetrics().stringWidth(text);
+            g2.fillRect(x - 2, y - 12, textWidth + 4, 15);
+            g2.setColor(color);
+            g2.drawString(text, x, y);
+        }
+    }
+
+    private int frameToPanelX(int frameX, int drawX, int drawWidth) {
+        return drawX + Math.round((frameX / (float) image.getWidth()) * drawWidth);
+    }
+
+    private int frameToPanelY(int frameY, int drawY, int drawHeight) {
+        return drawY + Math.round((frameY / (float) image.getHeight()) * drawHeight);
+    }
+
+    private void paintCourseEditOverlay(Graphics2D g2, int drawX, int drawY, int drawWidth, int drawHeight) {
+        if (courseEditOverlay == null || image == null) {
+            return;
+        }
+        int x1 = drawX + Math.round((courseEditOverlay.startX() / (float) image.getWidth()) * drawWidth);
+        int y1 = drawY + Math.round((courseEditOverlay.startY() / (float) image.getHeight()) * drawHeight);
+        int x2 = drawX + Math.round((courseEditOverlay.endX() / (float) image.getWidth()) * drawWidth);
+        int y2 = drawY + Math.round((courseEditOverlay.endY() / (float) image.getHeight()) * drawHeight);
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setStroke(new BasicStroke(1.2f));
+        g2.setColor(Color.RED);
+        g2.drawLine(x1, y1, x2, y2);
+        paintCourseHandle(g2, x1, y1, courseEditOverlay.label(), courseEditOverlay.activeHandle() == CourseEditHandle.START);
+        paintCourseHandle(g2, x2, y2, courseEditOverlay.label(), courseEditOverlay.activeHandle() == CourseEditHandle.END);
+    }
+
+    private void paintCourseHandle(Graphics2D g2, int x, int y, String label, boolean active) {
+        Color fill = active ? Color.RED : new Color(0, 0, 0, 190);
+        Color text = active ? new Color(0, 255, 0) : Color.WHITE;
+        if (active && courseEditOverlay.activeHandle() == CourseEditHandle.START) {
+            fill = new Color(0, 230, 0);
+            text = Color.RED;
+        }
+        int radius = active ? 8 : 6;
+        g2.setColor(fill);
+        g2.fillOval(x - radius, y - radius, radius * 2, radius * 2);
+        g2.setColor(Color.BLACK);
+        g2.drawOval(x - radius, y - radius, radius * 2, radius * 2);
+        Font oldFont = g2.getFont();
+        if (active) {
+            g2.setFont(oldFont.deriveFont(Font.BOLD));
+        }
+        int textWidth = g2.getFontMetrics().stringWidth(label);
+        int textHeight = g2.getFontMetrics().getAscent();
+        g2.setColor(text);
+        g2.drawString(label, x - textWidth / 2, y + textHeight / 2 - 2);
+        g2.setFont(oldFont);
     }
 
     private void paintCellOverlay(Graphics2D g2, int drawX, int drawY, int drawWidth, int drawHeight) {
@@ -291,6 +438,31 @@ final class RenderViewportPanel extends JPanel {
     private record CellOverlay(int[] redX, int[] redY, int[] purpleX, int[] purpleY) {
     }
 
+    private record TerrainEditOverlay(
+            int[] lineX1,
+            int[] lineY1,
+            int[] lineX2,
+            int[] lineY2,
+            int[] labelX,
+            int[] labelY,
+            String[] labelText,
+            Color[] labelColor) {
+    }
+
+    enum CourseEditHandle {
+        START,
+        END
+    }
+
+    private record CourseEditOverlay(
+            int startX,
+            int startY,
+            int endX,
+            int endY,
+            String label,
+            CourseEditHandle activeHandle) {
+    }
+
     @FunctionalInterface
     interface FrameClickListener {
         void onFrameClick(int frameX, int frameY);
@@ -304,6 +476,14 @@ final class RenderViewportPanel extends JPanel {
     @FunctionalInterface
     interface FramePopupListener {
         void onFramePopup(int frameX, int frameY, int panelX, int panelY);
+    }
+
+    interface FrameDragListener {
+        boolean onFrameDragStart(int frameX, int frameY);
+
+        void onFrameDrag(int frameX, int frameY);
+
+        void onFrameDragEnd(int frameX, int frameY);
     }
 
     private record FramePoint(int x, int y) {

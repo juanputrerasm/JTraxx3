@@ -79,8 +79,8 @@ integration.
     boxes, trucks, and ground boxes in the scene inspector. Clicking terrain
     records a picked cell. Edit > Insert Box at Pick and Edit > Insert Ground Box
     at Pick create editable objects at that cell. Textures mode paints clicked
-    cells using the toolbar texture index. Course mode uses two clicks to append
-    a course segment.
+    cells using the toolbar texture index. The original two-click course segment
+    prototype has been replaced by the Traxx-style context menu flow below.
   - Current rework: removed menu/toolbar-driven texture paint flow. Texture mode
     now has a Traxx-style Paint side panel with Paint Mode, width, height, and
     selected texture filename. Hovering terrain in Paint Mode draws red
@@ -121,6 +121,30 @@ integration.
     panel has been removed. With a box/ground-box selected in the 3D viewport,
     keyboard edits move, raise/lower, rotate/tilt, resize collider boxes, and
     delete selected boxes/ground boxes using the Traxx key families.
+  - Current course editor rework: Course mode right-click opens a Traxx-style
+    context menu for inserting/deleting segments, reversing, setting speed
+    limits, deleting all segments, and generating courses from Main (course 0).
+    All five course slots are always exposed as radio buttons. Insert creates a
+    short segment with distinct draggable start/end handles; hover highlights
+    start handles red and end handles green, matching the legacy visual cue.
+  - Current ground-box rework: Ground Box mode right-click opens a Traxx-style
+    menu for insert, delete, rotate, mirror, cut, copy, paste, and Display
+    Textures Box. A dedicated Ground Boxes side panel controls Paint Face, Paint
+    Sides, Paint Top/Bottom, Paint All Faces, and Top/Bottom heights for the
+    selected ground box.
+  - Current scene/sidebar rework: Scene is visible only in Course, Objects, and
+    Ground Box modes. Selection details are read-only summaries. Focus Selected
+    switches to the corresponding editor mode before focusing: Background/Model
+    to Objects, Groundbox to Ground Boxes, Truck to Course.
+  - Current terrain editor rework: Terrain mode has the eight Traxx tools
+    (Raise, Hill, Slope, Mound, Bumps, Smooth, Plane, Single-point direct edit)
+    with width, height, altitude, orientation, and curvature controls. Hovering
+    terrain displays the yellow projected result grid for multi-point tools;
+    Plane previews the applied plane, Bumps/Smooth omit result-height text, and
+    Single-point displays only the current pointer height. Clicking with Single
+    arms that point for S/X raise/lower using the Altitude amount. The terrain
+    context menu supports copy/paste area, raise/lower, and terrain bitmap
+    copy/paste; bitmap copy/paste commands also exist in Edit.
 
 ## Recent UI/Workflow Follow-ups
 
@@ -135,10 +159,10 @@ integration.
   - recent track MRU (max 4 POD/TXX/SIT) in JSON with a File submenu loader,
   - sidebar expand/collapse states for `View` and `Camera`,
   - debounced auto-save snapshots for View/Camera sidebar controls.
-- Sidebar order now pins `View` and `Camera` above mode-specific panels. Mode
-  panels (`Scene`, `Course`, `Paint`) use a blue header to distinguish them from
-  the gray persistent panels. Help > Keyboard Shortcuts opens a generated modal
-  shortcut reference.
+- Sidebar order now pins `View` and `Camera` above mode-specific panels. Panel
+  headers use the standard side-panel color treatment after the task-specific
+  color experiment was reverted. Help > Keyboard Shortcuts opens a generated
+  modal shortcut reference.
 
 ## Phase 5: File Output and Legacy Import
 
@@ -182,7 +206,24 @@ integration.
 ## Phase 7: Rendering and Usability
 
 - Profile the software renderer and optimize hot paths.
+  - Current first slice: textured 3D terrain sampling now caches 64x64
+    rotated/mirrored texture-coordinate lookup tables per texture/alignment,
+    avoiding per-pixel coordinate object creation and repeated UV math. The
+    Swing viewport also reuses its backing `BufferedImage` between same-size
+    frames instead of allocating a new image every render.
+  - Reverted experiment: coalesced background navigation rendering and
+    incremental barycentric rasterization caused worse held-key feel and broke
+    wire display on at least one track, so those changes were removed.
 - Add configurable navigation and persisted key bindings.
+  - Current navigation slice: Preferences > Camera persists movement step, turn
+    step, and acceleration. Keyboard navigation uses smaller Traxx-like steps
+    and batches spinner updates so a single key press causes one viewport
+    rerender instead of several.
+  - Current Traxx parity follow-up: viewport navigation now follows the original
+    Traxx key-state/timer model instead of relying on OS key-repeat. Pressed
+    navigation keys set held state, a coalesced Swing timer applies acceleration
+    and batches all camera axis changes into one render tick, and release clears
+    the held state.
 - Add drag track type support.
 - Improve render lighting and model texture transparency.
 - Replace numeric enum labels with proper names for music tracks, object types,
@@ -291,3 +332,16 @@ integration.
   mode panels, tinted contextual panel headers blue, and added Help > Keyboard
   Shortcuts with the current viewport/object/texture/course bindings. Direct
   `javac --release 17` compile into `target/sandbox-classes` passes.
+- 2026-04-28: Reworked Course, Ground Box, Scene, and Terrain editor slices
+  toward Traxx behavior. Course insertion is context-menu-only with draggable
+  endpoint handles and five always-visible course slots. Ground boxes have a
+  dedicated paint/height side panel and viewport context menu. Scene is
+  read-only and mode-switches on Focus Selected. Terrain tools now include
+  Traxx-style controls, projected previews, terrain area/bitmap context
+  commands, and Single-point click-to-arm S/X editing. `mvn -q -DskipTests
+  compile` passes.
+- 2026-04-28: Added smoother configurable 3D viewport navigation. Preferences >
+  Camera now stores Move step, Turn step, and Acceleration; defaults are lower
+  than the earlier hardcoded values, and keyboard camera updates are batched so
+  X/Y/Z or yaw/pitch spinner changes repaint once per key press. `mvn -q
+  -DskipTests compile` passes.

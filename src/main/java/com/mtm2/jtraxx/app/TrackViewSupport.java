@@ -24,7 +24,8 @@ public final class TrackViewSupport {
         }));
 
         if (!bounds.hasValues()) {
-            return new int[] { ViewportDefinition.TRACK_WORLD_SIZE / 2, ViewportDefinition.TRACK_WORLD_SIZE / 2 };
+            int half = document.trackWorldExtent() / 2;
+            return new int[] { half, half };
         }
         return new int[] {
             (bounds.minX + bounds.maxX) / 2,
@@ -48,6 +49,10 @@ public final class TrackViewSupport {
         int spanX = bounds.maxX - bounds.minX;
         int spanY = bounds.maxY - bounds.minY;
         int span = Math.max(2048, Math.max(spanX, spanY));
+        int extent = document.trackWorldExtent();
+        float maxElev = document.getTerrain().getRawLegacyWholeMax() * 3.0f;
+        int farClip = Math.max(extent / 2, span * 2);
+        farClip = Math.max(farClip, (int) Math.ceil(Math.hypot(extent, maxElev) + 4096.0));
         return new PerspectiveDefaults(
                 center[0] - span / 3,
                 center[1] - span / 2,
@@ -55,7 +60,7 @@ public final class TrackViewSupport {
                 35.0f,
                 -24.0f,
                 60.0f,
-                Math.max(ViewportDefinition.TRACK_WORLD_SIZE / 2, span * 2));
+                farClip);
     }
 
     public record PerspectiveDefaults(

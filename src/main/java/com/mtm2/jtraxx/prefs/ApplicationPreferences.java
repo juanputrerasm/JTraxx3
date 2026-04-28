@@ -42,6 +42,9 @@ public record ApplicationPreferences(
         boolean lockViewAltitude,
         boolean sidebarViewExpanded,
         boolean sidebarCameraExpanded,
+        int cameraMoveStep,
+        double cameraTurnStep,
+        double cameraAcceleration,
         List<Path> recentTrackPaths) {
 
     private static final Pattern STRING_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(null|\"((?:\\\\.|[^\"])*)\")");
@@ -77,6 +80,9 @@ public record ApplicationPreferences(
                 false,
                 true,
                 false,
+                48,
+                2.0,
+                1.8,
                 List.of());
     }
 
@@ -150,6 +156,9 @@ public record ApplicationPreferences(
                 booleanValue(json, "lockViewAltitude", d.lockViewAltitude()),
                 booleanValue(json, "sidebarViewExpanded", d.sidebarViewExpanded()),
                 booleanValue(json, "sidebarCameraExpanded", d.sidebarCameraExpanded()),
+                intValue(json, "cameraMoveStep", d.cameraMoveStep()),
+                doubleValue(json, "cameraTurnStep", d.cameraTurnStep()),
+                doubleValue(json, "cameraAcceleration", d.cameraAcceleration()),
                 parseRecentTrackPaths(json));
     }
 
@@ -182,6 +191,9 @@ public record ApplicationPreferences(
                 + "  \"lockViewAltitude\": " + lockViewAltitude + ",\n"
                 + "  \"sidebarViewExpanded\": " + sidebarViewExpanded + ",\n"
                 + "  \"sidebarCameraExpanded\": " + sidebarCameraExpanded + ",\n"
+                + "  \"cameraMoveStep\": " + cameraMoveStep + ",\n"
+                + "  \"cameraTurnStep\": " + String.format(Locale.US, "%.2f", cameraTurnStep) + ",\n"
+                + "  \"cameraAcceleration\": " + String.format(Locale.US, "%.2f", cameraAcceleration) + ",\n"
                 + "  \"recentTrackPaths\": " + jsonPathArray(recentTrackPaths) + "\n"
                 + "}\n";
     }
@@ -244,6 +256,9 @@ public record ApplicationPreferences(
                 lockViewAltitude,
                 sidebarViewExpanded,
                 sidebarCameraExpanded,
+                cameraMoveStep,
+                cameraTurnStep,
+                cameraAcceleration,
                 List.copyOf(merged));
     }
 
@@ -300,6 +315,9 @@ public record ApplicationPreferences(
                 lockViewAltitude,
                 sidebarViewExpanded,
                 sidebarCameraExpanded,
+                cameraMoveStep,
+                cameraTurnStep,
+                cameraAcceleration,
                 List.copyOf(kept));
     }
 

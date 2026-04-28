@@ -10,6 +10,12 @@ import java.util.List;
  * any UI or native-platform concerns.
  */
 public final class TrackDocument {
+    public enum TrackOrigin {
+        UNKNOWN,
+        MTM1,
+        MTM2,
+        CPR
+    }
 
     private String sourceName;
     private String comment = "";
@@ -17,6 +23,7 @@ public final class TrackDocument {
     private String trackName = "new track";
     private String localeName = "Traxxville USA";
     private TrackType trackType = TrackType.CIRCUIT;
+    private TrackOrigin trackOrigin = TrackOrigin.UNKNOWN;
     private int waterLevel;
     private int versionFlags;
     private int ambientSound = 14;
@@ -46,6 +53,8 @@ public final class TrackDocument {
     private TrackModel backdrop;
     private TrackTexture skyTexture;
     private final List<TrackGroundBox> groundBoxes = new ArrayList<>();
+    private final List<RaceTrackTexture> raceTrackTextures = new ArrayList<>();
+    private final List<RaceTrackSurface> raceTrackSurfaces = new ArrayList<>();
     private final List<TrackSound> sounds = new ArrayList<>();
     private final List<AnimatedTexture> animatedTextures = new ArrayList<>();
     private final ArenaParameters arena = new ArenaParameters();
@@ -98,6 +107,14 @@ public final class TrackDocument {
 
     public void setTrackType(TrackType trackType) {
         this.trackType = trackType;
+    }
+
+    public TrackOrigin getTrackOrigin() {
+        return trackOrigin;
+    }
+
+    public void setTrackOrigin(TrackOrigin trackOrigin) {
+        this.trackOrigin = trackOrigin != null ? trackOrigin : TrackOrigin.UNKNOWN;
     }
 
     public int getWaterLevel() {
@@ -244,6 +261,36 @@ public final class TrackDocument {
         return terrain;
     }
 
+    /**
+     * Validated terrain width/height in heightfield cells (defaults to 256 if unset/out of range).
+     */
+    public int terrainGridCells() {
+        int g = terrain.getGridSize();
+        return g >= 8 && g <= 2048 ? g : 256;
+    }
+
+    /** Track extent in world units along X/Y (cells × 64, matching legacy GRID_CELL_SIZE). */
+    public int trackWorldExtent() {
+        return terrainGridCells() * 64;
+    }
+
+    /**
+     * Converts a legacy float world line (same component order as SIT {@code ipos}) to integer
+     * world coordinates used elsewhere in this document.
+     */
+    public static int[] legacyWorldTripletFromFloats(float x, float y, float z) {
+        int wx = 2 * (int) x;
+        int wz = (int) (y / 2.0f);
+        int wy = 2 * (int) z;
+        if (wx < 0) {
+            wx += 16384;
+        }
+        if (wy < 0) {
+            wy += 16384;
+        }
+        return new int[] { wx, wy, wz };
+    }
+
     public List<TrackTexture> getTextures() {
         return textures;
     }
@@ -290,6 +337,14 @@ public final class TrackDocument {
 
     public List<TrackGroundBox> getGroundBoxes() {
         return groundBoxes;
+    }
+
+    public List<RaceTrackTexture> getRaceTrackTextures() {
+        return raceTrackTextures;
+    }
+
+    public List<RaceTrackSurface> getRaceTrackSurfaces() {
+        return raceTrackSurfaces;
     }
 
     public List<TrackSound> getSounds() {
@@ -379,12 +434,222 @@ public final class TrackDocument {
     }
 
     public static final class TrackTerrain {
+        /** Square terrain heightfield dimension in cells (MTM2 default 256; some CPR tracks use 512, etc.). */
+        private int gridSize = 256;
+        /** 1 = classic MTM byte heights; 2 = little-endian uint16 per cell (observed in some CPR RAW files). */
+        private int rawBytesPerCell = 1;
         private String rawName;
         private String clrName;
         private String lteName;
         private byte[] rawData;
         private byte[] clrData;
         private byte[] lteData;
+        /** Min/max {@link #sampleLegacyHeightWhole} over RAW; used to stretch 16-bit heights into 0–255 for UI. */
+        private int rawLegacyWholeMin = 0;
+        private int rawLegacyWholeMax = 255;
+
+        public int getRawLegacyWholeMin() {
+            return rawLegacyWholeMin;
+        }
+
+        public int getRawLegacyWholeMax() {
+            return rawLegacyWholeMax;
+        }
+
+        public int getGridSize() {
+            return gridSize;
+        }
+
+        public void setGridSize(int gridSize) {
+            if (gridSize >= 8 && gridSize <= 2048) {
+                this.gridSize = gridSize;
+            } else {
+                this.gridSize = 256;
+            }
+        }
+
+        public int getRawBytesPerCell() {
+            return rawBytesPerCell;
+        }
+
+        public void setRawBytesPerCell(int rawBytesPerCell) {
+            this.rawBytesPerCell = rawBytesPerCell == 2 ? 2 : 1;
+        }
+
+        public int rawCellCount() {
+            return gridSize * gridSize;
+        }
+
+        public int expectedRawDataBytes() {
+            return rawCellCount() * rawBytesPerCell;
+        }
+
+        /**
+         * Legacy vertical integer in the same space as POD {@code ipos} height: middle float / 2, truncated.
+         * 8-bit RAW stores that value per cell (0–255). 16-bit little-endian CPR RAW stores {@code 64 × legacyZ}
+         * in each uint16 (LVL middle float ≈ {@code uint16 / 32}, so {@code z = (middle) / 2 = uint16 / 64}).
+         * High byte zero means only the low byte is used (8-bit in a 16-bit cell).
+         */
+        public int sampleLegacyHeightWhole(int cellIndex) {
+            byte[] data = rawData;
+            if (data == null || cellIndex < 0) {
+                return 0;
+            }
+            int off = cellIndex * rawBytesPerCell;
+            if (rawBytesPerCell == 1) {
+                if (off >= data.length) {
+                    return 0;
+                }
+                return Byte.toUnsignedInt(data[off]);
+            }
+            if (off + 1 >= data.length) {
+                return 0;
+            }
+            int lo = Byte.toUnsignedInt(data[off]);
+            int hi = Byte.toUnsignedInt(data[off + 1]);
+            if (hi == 0) {
+                return lo;
+            }
+            int v = lo | (hi << 8);
+            return v >>> 6;
+        }
+
+        public int sampleLegacyHeightWholeAt(int gridX, int gridY) {
+            if (gridX < 0 || gridY < 0 || gridX >= gridSize || gridY >= gridSize) {
+                return 0;
+            }
+            return sampleLegacyHeightWhole(gridX + gridY * gridSize);
+        }
+
+        /**
+         * Height sample 0–255 for minimap, palette fallbacks, and terrain tools. For 16-bit RAW, values are
+         * linearly mapped from {@link #rawLegacyWholeMin}..{@link #rawLegacyWholeMax} after
+         * {@link #applyBlobInference} (or equivalent) refreshes that range.
+         */
+        public int sampleHeightByte(int cellIndex) {
+            int whole = sampleLegacyHeightWhole(cellIndex);
+            if (rawBytesPerCell == 1) {
+                return Math.min(255, whole);
+            }
+            int span = rawLegacyWholeMax - rawLegacyWholeMin;
+            if (span <= 0) {
+                return Math.min(255, whole);
+            }
+            return Math.min(255, (int) Math.round((whole - rawLegacyWholeMin) * 255.0 / span));
+        }
+
+        public int sampleHeightByteAt(int gridX, int gridY) {
+            if (gridX < 0 || gridY < 0 || gridX >= gridSize || gridY >= gridSize) {
+                return 0;
+            }
+            return sampleHeightByte(gridX + gridY * gridSize);
+        }
+
+        /** Recompute {@link #rawLegacyWholeMin}/{@link #rawLegacyWholeMax} from current RAW layout (call after load or layout change). */
+        public void refreshRawLegacyHeightStats() {
+            rawLegacyWholeMin = 0;
+            rawLegacyWholeMax = 255;
+            if (rawData == null || rawBytesPerCell < 1) {
+                return;
+            }
+            int cells = gridSize * gridSize;
+            int min = Integer.MAX_VALUE;
+            int max = Integer.MIN_VALUE;
+            boolean any = false;
+            for (int i = 0; i < cells; i++) {
+                if (!isRawCellSampleable(i)) {
+                    continue;
+                }
+                int h = sampleLegacyHeightWhole(i);
+                min = Math.min(min, h);
+                max = Math.max(max, h);
+                any = true;
+            }
+            if (any) {
+                rawLegacyWholeMin = min;
+                rawLegacyWholeMax = max;
+            }
+        }
+
+        public boolean isRawCellSampleable(int cellIndex) {
+            if (rawData == null || cellIndex < 0) {
+                return false;
+            }
+            return cellIndex * rawBytesPerCell + rawBytesPerCell <= rawData.length;
+        }
+
+        /** Writes a 0–255 height sample; 16-bit cells use low byte with high byte cleared. */
+        public void writeHeightByte(int cellIndex, int height0to255) {
+            if (rawData == null || cellIndex < 0) {
+                return;
+            }
+            int h = Math.min(255, Math.max(0, height0to255));
+            int off = cellIndex * rawBytesPerCell;
+            if (off + rawBytesPerCell > rawData.length) {
+                return;
+            }
+            if (rawBytesPerCell == 1) {
+                rawData[off] = (byte) h;
+            } else {
+                rawData[off] = (byte) h;
+                rawData[off + 1] = 0;
+            }
+        }
+
+        /**
+         * Sets grid and RAW stride from RAW when it is a perfect square; otherwise grid from CLR/LTE with 8-bit RAW.
+         */
+        public static void applyBlobInference(TrackTerrain terrain, byte[] clr, byte[] lte) {
+            byte[] raw = terrain.getRawData();
+            TerrainRawLayout fromRaw = tryInferRawLayout(raw);
+            if (fromRaw != null) {
+                terrain.setGridSize(fromRaw.gridSide);
+                terrain.setRawBytesPerCell(fromRaw.bytesPerCell);
+            } else {
+                terrain.setRawBytesPerCell(1);
+                Integer fromClr = squareSideFromBytes(clr, 2);
+                if (fromClr != null) {
+                    terrain.setGridSize(fromClr);
+                } else {
+                    Integer fromLte = squareSideFromBytes(lte, 7);
+                    if (fromLte != null) {
+                        terrain.setGridSize(fromLte);
+                    } else {
+                        terrain.setGridSize(256);
+                    }
+                }
+            }
+            terrain.refreshRawLegacyHeightStats();
+        }
+
+        private static TerrainRawLayout tryInferRawLayout(byte[] raw) {
+            if (raw == null || raw.length < 64 * 64) {
+                return null;
+            }
+            Integer eight = squareSideFromBytes(raw, 1);
+            if (eight != null) {
+                return new TerrainRawLayout(eight, 1);
+            }
+            Integer sixteen = squareSideFromBytes(raw, 2);
+            if (sixteen != null) {
+                return new TerrainRawLayout(sixteen, 2);
+            }
+            return null;
+        }
+
+        private record TerrainRawLayout(int gridSide, int bytesPerCell) {}
+
+        private static Integer squareSideFromBytes(byte[] data, int bytesPerCell) {
+            if (data == null || bytesPerCell < 1 || data.length % bytesPerCell != 0) {
+                return null;
+            }
+            int cells = data.length / bytesPerCell;
+            int n = (int) Math.round(Math.sqrt(cells));
+            if (n * n != cells || n < 64 || n > 2048) {
+                return null;
+            }
+            return n;
+        }
 
         public String getRawName() {
             return rawName;
@@ -1013,6 +1278,174 @@ public final class TrackDocument {
 
         public void setFaceTexture(int[] faceTexture) {
             this.faceTexture = faceTexture;
+        }
+    }
+
+    public static final class RaceTrackTexture {
+        private String name;
+        private int flags;
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public int getFlags() {
+            return flags;
+        }
+
+        public void setFlags(int flags) {
+            this.flags = flags;
+        }
+    }
+
+    public static final class RaceTrackSurface {
+        private int curveFlag;
+        private float[] anchor = new float[3];
+        private int[] segmentTypes = new int[0];
+        private float[][] points = new float[0][];
+        private int[] textureIndexes = new int[0];
+        private int[][] textureCoordinates = new int[0][];
+        private int[] wallTypes = new int[0];
+        private int[][] wallTextures = new int[0][];
+        private float[] normal = new float[3];
+        private float[] pointOffsets = new float[0];
+        private float altitude;
+        private float grade;
+        private float interpolatedGrade;
+        private float width;
+        private float interpolatedWidth;
+        private float[] heightOffsets = new float[0];
+
+        public int getCurveFlag() {
+            return curveFlag;
+        }
+
+        public void setCurveFlag(int curveFlag) {
+            this.curveFlag = curveFlag;
+        }
+
+        public float[] getAnchor() {
+            return anchor;
+        }
+
+        public void setAnchor(float[] anchor) {
+            this.anchor = anchor;
+        }
+
+        public int[] getSegmentTypes() {
+            return segmentTypes;
+        }
+
+        public void setSegmentTypes(int[] segmentTypes) {
+            this.segmentTypes = segmentTypes;
+        }
+
+        public float[][] getPoints() {
+            return points;
+        }
+
+        public void setPoints(float[][] points) {
+            this.points = points;
+        }
+
+        public int[] getTextureIndexes() {
+            return textureIndexes;
+        }
+
+        public void setTextureIndexes(int[] textureIndexes) {
+            this.textureIndexes = textureIndexes;
+        }
+
+        public int[][] getTextureCoordinates() {
+            return textureCoordinates;
+        }
+
+        public void setTextureCoordinates(int[][] textureCoordinates) {
+            this.textureCoordinates = textureCoordinates;
+        }
+
+        public int[] getWallTypes() {
+            return wallTypes;
+        }
+
+        public void setWallTypes(int[] wallTypes) {
+            this.wallTypes = wallTypes;
+        }
+
+        public int[][] getWallTextures() {
+            return wallTextures;
+        }
+
+        public void setWallTextures(int[][] wallTextures) {
+            this.wallTextures = wallTextures;
+        }
+
+        public float[] getNormal() {
+            return normal;
+        }
+
+        public void setNormal(float[] normal) {
+            this.normal = normal;
+        }
+
+        public float[] getPointOffsets() {
+            return pointOffsets;
+        }
+
+        public void setPointOffsets(float[] pointOffsets) {
+            this.pointOffsets = pointOffsets;
+        }
+
+        public float getAltitude() {
+            return altitude;
+        }
+
+        public void setAltitude(float altitude) {
+            this.altitude = altitude;
+        }
+
+        public float getGrade() {
+            return grade;
+        }
+
+        public void setGrade(float grade) {
+            this.grade = grade;
+        }
+
+        public float getInterpolatedGrade() {
+            return interpolatedGrade;
+        }
+
+        public void setInterpolatedGrade(float interpolatedGrade) {
+            this.interpolatedGrade = interpolatedGrade;
+        }
+
+        public float getWidth() {
+            return width;
+        }
+
+        public void setWidth(float width) {
+            this.width = width;
+        }
+
+        public float getInterpolatedWidth() {
+            return interpolatedWidth;
+        }
+
+        public void setInterpolatedWidth(float interpolatedWidth) {
+            this.interpolatedWidth = interpolatedWidth;
+        }
+
+        public float[] getHeightOffsets() {
+            return heightOffsets;
+        }
+
+        public void setHeightOffsets(float[] heightOffsets) {
+            this.heightOffsets = heightOffsets;
         }
     }
 
