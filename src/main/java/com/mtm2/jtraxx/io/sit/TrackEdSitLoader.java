@@ -3,6 +3,7 @@ package com.mtm2.jtraxx.io.sit;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.io.SitTrackOriginDetector;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
@@ -62,7 +63,7 @@ public final class TrackEdSitLoader {
         Path root = resolveTrackedRoot(sitPath);
         TrackDocument document = new TrackDocument();
         document.setSourceName(sitPath.getFileName().toString());
-        document.setTrackOrigin(TrackDocument.TrackOrigin.MTM2);
+        document.setTrackOrigin(SitTrackOriginDetector.fromSitLines(iso8859Lines(sitBytes)));
         document.setVersionFlags(document.getVersionFlags() | 0x00000001);
         List<String> warnings = new ArrayList<>();
 
@@ -577,6 +578,13 @@ public final class TrackEdSitLoader {
 
     private static String upper(String value) {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static List<String> iso8859Lines(byte[] data) {
+        String text = new String(data, StandardCharsets.ISO_8859_1);
+        return Arrays.stream(text.split("\n", -1))
+                .map(line -> line.endsWith("\r") ? line.substring(0, line.length() - 1) : line)
+                .toList();
     }
 
     private static int indexOfTraxxBinary(byte[] bytes) {

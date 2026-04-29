@@ -27,6 +27,7 @@ final class RenderViewportPanel extends JPanel {
     private CourseEditOverlay courseEditOverlay;
     private TerrainEditOverlay terrainEditOverlay;
     private FrameClickListener frameClickListener;
+    private FrameClickListener frameDoubleClickListener;
     private FrameHoverListener frameHoverListener;
     private FramePopupListener framePopupListener;
     private FrameDragListener frameDragListener;
@@ -77,6 +78,17 @@ final class RenderViewportPanel extends JPanel {
                 }
                 if (point != null && event.isPopupTrigger() && framePopupListener != null) {
                     framePopupListener.onFramePopup(point.x(), point.y(), event.getX(), event.getY());
+                }
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent event) {
+                if (event.getClickCount() != 2 || frameDoubleClickListener == null) {
+                    return;
+                }
+                FramePoint point = panelToFramePoint(event.getX(), event.getY());
+                if (point != null) {
+                    frameDoubleClickListener.onFrameClick(point.x(), point.y());
                 }
             }
         });
@@ -193,6 +205,10 @@ final class RenderViewportPanel extends JPanel {
 
     void setFrameClickListener(FrameClickListener frameClickListener) {
         this.frameClickListener = frameClickListener;
+    }
+
+    void setFrameDoubleClickListener(FrameClickListener frameDoubleClickListener) {
+        this.frameDoubleClickListener = frameDoubleClickListener;
     }
 
     void setFrameHoverListener(FrameHoverListener frameHoverListener) {

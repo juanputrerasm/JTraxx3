@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -151,12 +152,22 @@ final class ModelViewerDialog extends JDialog {
 
     private void rebuildModelList(String selectionName) {
         modelListModel.clear();
+        LinkedHashSet<String> seenBasenames = new LinkedHashSet<>();
         for (int i = 0; i < document.getModels().size(); i++) {
-            modelListModel.addElement(new ModelItem(i, document.getModels().get(i)));
+            TrackModel m = document.getModels().get(i);
+            String key = modelBasenameKey(m.getName());
+            if (key.isBlank()) {
+                key = "__idx_" + i;
+            }
+            if (!seenBasenames.add(key)) {
+                continue;
+            }
+            modelListModel.addElement(new ModelItem(i, m));
         }
         if (selectionName != null) {
+            String want = modelBasenameKey(selectionName);
             for (int i = 0; i < modelListModel.size(); i++) {
-                if (Objects.equals(normalize(modelListModel.get(i).model().getName()), normalize(selectionName))) {
+                if (Objects.equals(modelBasenameKey(modelListModel.get(i).model().getName()), want)) {
                     modelList.setSelectedIndex(i);
                     return;
                 }
@@ -355,15 +366,11 @@ final class ModelViewerDialog extends JDialog {
     }
 
     private TrackModel findOrCreateModel(String modelName) {
-        for (TrackModel model : document.getModels()) {
-            if (Objects.equals(normalize(model.getName()), normalize(modelName))) {
-                return model;
-            }
-        }
-        TrackModel model = new TrackModel();
-        model.setName(modelName);
-        document.getModels().add(model);
-        return model;
+        return document.getOrCreateModel(modelName);
+    }
+
+    private static String modelBasenameKey(String name) {
+        return TrackDocument.modelBasenameKey(name);
     }
 
     private void hydrateModelTextures(TrackModel model) {

@@ -6,6 +6,8 @@ import com.mtm2.jtraxx.app.TrackViewSupport;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.io.pod.PodAssetExtractor;
 import com.mtm2.jtraxx.io.pod.PodTrackExporter;
+import com.mtm2.jtraxx.io.pod.PodTrackLoader;
+import com.mtm2.jtraxx.io.pod.PodTrackLoader.PodTrackChoice;
 import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import com.mtm2.jtraxx.prefs.ApplicationPreferences;
 import com.mtm2.jtraxx.render.api.RenderFrame;
@@ -14,6 +16,7 @@ import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -39,6 +42,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -47,11 +51,13 @@ import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JList;
+import javax.swing.ListSelectionModel;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
@@ -86,11 +92,13 @@ import javax.swing.filechooser.FileNameExtensionFilter;
  */
 public final class JTraxxMainWindow extends JFrame {
     private static final String APP_NAME = "JTraxx";
-    private static final String APP_VERSION = "0.6.0";
+    private static final String APP_VERSION = "0.6.1";
     /** Fallback render size when the viewport panel has not been laid out yet. */
     private static final int DEFAULT_VIEWPORT_WIDTH = 1024;
     private static final int DEFAULT_VIEWPORT_HEIGHT = 768;
     private static final int COURSE_COUNT = 5;
+    /** Matches {@link #updateMiniMapMarker()} / {@link #createMiniMapFrame()} frame coordinate range [0,179]. */
+    private static final int MINIMAP_FRAME_EXTENT = 179;
     private final SoftwareMapRenderer renderer = new SoftwareMapRenderer();
     private final PodAssetExtractor assetExtractor = new PodAssetExtractor();
     private final PodTrackExporter podTrackExporter = new PodTrackExporter();
@@ -105,7 +113,7 @@ public final class JTraxxMainWindow extends JFrame {
     private final JProgressBar loadProgressBar = new JProgressBar(0, 100);
     private final JLabel cameraLocationLabel = new JLabel("X 0  Y 0  Z 0");
     private final JLabel controlsLabel = new JLabel(
-            "Keys: A/Z height, </> strafe, Arrows move/turn, PgUp/PgDn pitch, Home north");
+            "Keys: A/Z height, </> strafe, Arrows move/turn, PgUp/PgDn pitch, Home north, Shift faster");
     private final JLabel trackLabel = new JLabel("No track loaded");
     private final JLabel countsLabel = new JLabel("");
     private final JButton gridModeButton = new JButton();
@@ -198,6 +206,8 @@ public final class JTraxxMainWindow extends JFrame {
     private ViewportDefinition.WaterRenderStyle waterRenderStyle = ViewportDefinition.WaterRenderStyle.TEXTURED_TINT;
     private ViewportDefinition.TerrainGridExtentMode terrainGridExtentMode = ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB;
     private float displayGamma = 1.0f;
+    /** Extra 90° steps for flight-map terrain texture alignment (View → Cycle flight terrain tex rotation). */
+    private int flightTerrainTextureRotationQuarterTurns = 0;
     private boolean viewportResizeRerenderPending;
     private PickOverlay currentPickOverlay;
     private TerrainPick lastTerrainPick;
@@ -237,6 +247,7 @@ public final class JTraxxMainWindow extends JFrame {
         miniMapPanel.setMinimumSize(new Dimension(180, 180));
         miniMapPanel.setMaximumSize(new Dimension(180, 180));
         miniMapPanel.setEmptyMessage("Map");
+        miniMapPanel.setFrameDoubleClickListener(this::handleMiniMapDoubleClick);
         applyPreferencesToControls();
         updateGridModeButtonText();
         updateVisibleGridLabel();
@@ -276,9 +287,10 @@ public final class JTraxxMainWindow extends JFrame {
             }
         });
         updateModePanelsVisibility();
+        applyShellFontMatchingMenuBar();
 
         if (initialPath != null) {
-            openTrack(initialPath);
+            openTrack(initialPath, false);
         } else {
             refreshLabels();
         }
@@ -327,17 +339,14 @@ public final class JTraxxMainWindow extends JFrame {
         view.add(menuItem("Patterns...", event -> showPatternsDialog()));
         view.addSeparator();
         view.add(menuItem("Cycle Grid", event -> cycleTerrainDisplayMode()));
-        view.add(menuItem("Cycle CPR Texture Alignment", event -> cycleCprTextureAlignmentMode()));
-        view.add(menuItem("Cycle CPR Texture Index", event -> cycleCprTextureIndexMode()));
-        view.add(menuItem("Cycle CPR Texture Index Mask", event -> cycleCprTextureIndexMaskMode()));
-        view.add(menuItem("Cycle CPR Texture Transform", event -> cycleCprTextureTransformMode()));
+        view.add(menuItem("Cycle flight terrain tex rotation", event -> cycleFlightTerrainTextureRotation()));
         view.add(menuItem("Zoom In", event -> adjustZoom(10)));
         view.add(menuItem("Zoom Out", event -> adjustZoom(-10)));
         view.add(menuItem("Reset Camera", event -> resetCameraToTrack()));
         view.addSeparator();
         view.add(menuItem("Track Summary", event -> showTrackSummary()));
         JMenu special = new JMenu("Special");
-        special.add(menuItem("Lighting...", event -> lightingDialog.setVisible(true)));
+        special.add(menuItemWithoutViewportRefocus("Lighting...", event -> lightingDialog.setVisible(true)));
         special.add(menuItem("Weather Mask...", event -> editWeatherMask()));
         special.add(menuItem("Random Terrain...", event -> generateRandomTerrain()));
         edit.addSeparator();
@@ -348,7 +357,10 @@ public final class JTraxxMainWindow extends JFrame {
         navigation.add(menuItem("Save Location", event -> saveCurrentLocation()));
         navigation.add(menuItem("Return To Location", event -> returnToSavedLocation()));
         JCheckBoxMenuItem lockAltitudeItem = new JCheckBoxMenuItem("Lock View Altitude");
-        lockAltitudeItem.addActionListener(event -> lockViewAltitude = lockAltitudeItem.isSelected());
+        lockAltitudeItem.addActionListener(event -> {
+            lockViewAltitude = lockAltitudeItem.isSelected();
+            refocusViewportLater();
+        });
         navigation.add(lockAltitudeItem);
 
         JMenu help = new JMenu("Help");
@@ -385,6 +397,7 @@ public final class JTraxxMainWindow extends JFrame {
         toolBar.addSeparator();
         gridModeButton.setFocusable(false);
         gridModeButton.addActionListener(event -> cycleTerrainDisplayMode());
+        installViewportRefocus(gridModeButton);
         toolBar.add(gridModeButton);
         toolBar.addSeparator();
         ButtonGroup modeGroup = new ButtonGroup();
@@ -540,6 +553,10 @@ public final class JTraxxMainWindow extends JFrame {
         groundBoxPaintSidesCheckBox.addActionListener(event -> paintSelectedGroundBoxFromToolPanel());
         groundBoxPaintTopBottomCheckBox.addActionListener(event -> paintSelectedGroundBoxFromToolPanel());
         groundBoxPaintAllCheckBox.addActionListener(event -> paintSelectedGroundBoxFromToolPanel());
+        installViewportRefocus(groundBoxPaintFaceCheckBox);
+        installViewportRefocus(groundBoxPaintSidesCheckBox);
+        installViewportRefocus(groundBoxPaintTopBottomCheckBox);
+        installViewportRefocus(groundBoxPaintAllCheckBox);
         updateGroundBoxToolPanelFromSelection();
         return panel;
     }
@@ -596,6 +613,7 @@ public final class JTraxxMainWindow extends JFrame {
             updateTerrainToolControls();
             updateTerrainPreview();
         });
+        installViewportRefocus(button);
         terrainToolGroup.add(button);
         panel.add(button);
         if (tool == TerrainTool.RAISE) {
@@ -610,6 +628,7 @@ public final class JTraxxMainWindow extends JFrame {
                 viewportPanel.setCellOverlay(null, null, null, null);
             }
         });
+        installViewportRefocus(paintModeCheckBox);
         panel.add(paintModeCheckBox);
         panel.add(new JLabel(""));
         panel.add(new JLabel("Width"));
@@ -620,6 +639,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(paintTextureLabel);
         JButton choose = new JButton("Textures...");
         choose.addActionListener(event -> showTextureViewer());
+        installViewportRefocus(choose);
         panel.add(choose);
         return panel;
     }
@@ -681,6 +701,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(pitchSpinner);
         JButton reset = new JButton("Reset");
         reset.addActionListener(event -> resetCameraToTrack());
+        installViewportRefocus(reset);
         panel.add(reset);
         updateAltitudeLockLabel();
         panel.add(cameraAltitudeLabel);
@@ -728,6 +749,7 @@ public final class JTraxxMainWindow extends JFrame {
             if (onExpansionChanged != null) {
                 onExpansionChanged.run();
             }
+            refocusViewportLater();
         });
 
         body.setVisible(expanded);
@@ -884,6 +906,23 @@ public final class JTraxxMainWindow extends JFrame {
         courseModeButton.addActionListener(event -> onEditorModeChanged());
         objectsModeButton.addActionListener(event -> onEditorModeChanged());
         groundBoxesModeButton.addActionListener(event -> onEditorModeChanged());
+
+        installViewportRefocus(showCoursesCheckBox);
+        installViewportRefocus(alwaysShowMainCourseCheckBox);
+        installViewportRefocus(showObjectsCheckBox);
+        installViewportRefocus(showGroundBoxesCheckBox);
+        installViewportRefocus(showModelGridCheckBox);
+        installViewportRefocus(showGroundBoxGridCheckBox);
+        installViewportRefocus(showColliderBoxesCheckBox);
+        installViewportRefocus(showWaterCheckBox);
+        installViewportRefocus(perspectiveModeButton);
+        installViewportRefocus(topDownModeButton);
+        installViewportRefocus(terrainModeButton);
+        installViewportRefocus(texturesModeButton);
+        installViewportRefocus(courseModeButton);
+        installViewportRefocus(objectsModeButton);
+        installViewportRefocus(groundBoxesModeButton);
+        installViewportRefocus(focusSelectionButton);
     }
 
     private void bindViewportKeyboardControls() {
@@ -1036,17 +1075,18 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void applyPerspectiveNavigationTick() {
         double target = navigationFast ? cameraAcceleration : 1.0;
+        double moveBoost = navigationFast ? Math.max(2.25, cameraAcceleration) : 1.0;
         navigationForwardScale = approachNavigationScale(navigationForwardScale, navigationForward * target);
         navigationStrafeScale = approachNavigationScale(navigationStrafeScale, navigationStrafe * target);
         double yawStep = navigationYaw * cameraTurnStep * target;
         double pitchStep = navigationPitch * cameraTurnStep * target;
-        int verticalStep = Math.max(16, (int) Math.round(cameraMoveStep * 2.0 / 3.0));
+        int verticalStep = Math.max(16, (int) Math.round(cameraMoveStep * 2.0 / 3.0 * moveBoost));
         int deltaZ = lockViewAltitude ? 0 : navigationVertical * verticalStep;
         double yawRadians = Math.toRadians(((Number) yawSpinner.getValue()).doubleValue());
         int deltaX = (int) Math.round((Math.sin(yawRadians) * navigationForwardScale
-                + Math.cos(yawRadians) * navigationStrafeScale) * cameraMoveStep);
+                + Math.cos(yawRadians) * navigationStrafeScale) * cameraMoveStep * moveBoost);
         int deltaY = (int) Math.round((Math.cos(yawRadians) * navigationForwardScale
-                - Math.sin(yawRadians) * navigationStrafeScale) * cameraMoveStep);
+                - Math.sin(yawRadians) * navigationStrafeScale) * cameraMoveStep * moveBoost);
         if (deltaX == 0 && deltaY == 0 && deltaZ == 0 && yawStep == 0.0 && pitchStep == 0.0) {
             return;
         }
@@ -1176,7 +1216,10 @@ public final class JTraxxMainWindow extends JFrame {
             JMenuItem item = new JMenuItem(name);
             item.setToolTipText(path.toString());
             Path toOpen = path;
-            item.addActionListener(event -> openRecentTrack(toOpen));
+            item.addActionListener(event -> {
+                openRecentTrack(toOpen);
+                refocusViewportLater();
+            });
             recentTracksMenu.add(item);
         }
     }
@@ -1203,7 +1246,7 @@ public final class JTraxxMainWindow extends JFrame {
             refreshRecentTracksMenu();
             return;
         }
-        openTrack(path);
+        openTrack(path, false);
     }
 
     private void recordRecentTrackPath(Path path) {
@@ -1233,11 +1276,30 @@ public final class JTraxxMainWindow extends JFrame {
         JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
         chooser.setFileFilter(new FileNameExtensionFilter("MTM tracks (*.pod, *.txx, *.sit)", "pod", "txx", "sit"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            openTrack(chooser.getSelectedFile().toPath());
+            openTrack(chooser.getSelectedFile().toPath(), false);
         }
     }
 
-    private void openTrack(Path path) {
+    /**
+     * @param reusePodTrackIndexIfSameFile when true and {@code path} is the same as the loaded source, skip the
+     *     multi-track picker and keep {@link #currentTrackIndex} (used by Reload).
+     */
+    private void openTrack(Path path, boolean reusePodTrackIndexIfSameFile) {
+        final int loadIndex;
+        try {
+            loadIndex = resolveTrackIndexForOpen(path, reusePodTrackIndexIfSameFile);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Failed to read POD:\n" + ex.getMessage(),
+                    "Open Track",
+                    JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (loadIndex < 0) {
+            return;
+        }
+
         currentDocument = null;
         refreshLabels();
         rebuildCoursePanel();
@@ -1248,7 +1310,7 @@ public final class JTraxxMainWindow extends JFrame {
             @Override
             protected TrackLoadResult doInBackground() throws Exception {
                 publish(new LoadingProgress("Opening " + path.getFileName(), 5));
-                return loader.loadWithReport(path, currentTrackIndex, (message, percent) ->
+                return loader.loadWithReport(path, loadIndex, (message, percent) ->
                         publish(new LoadingProgress(message, percent)));
             }
 
@@ -1265,7 +1327,7 @@ public final class JTraxxMainWindow extends JFrame {
                 try {
                     updateLoadingProgress("Applying track", 96);
                     TrackLoadResult result = get();
-                    applyLoadedTrack(path, result);
+                    applyLoadedTrack(path, result, loadIndex);
                     updateLoadingProgress("Rendering viewport", 99);
                     rerender();
                     viewportPanel.requestFocusInWindow();
@@ -1289,12 +1351,81 @@ public final class JTraxxMainWindow extends JFrame {
         }.execute();
     }
 
+    /**
+     * Chooses embedded track index for POD opens. Multiple entries show a picker unless {@code reusePodTrackIndexIfSameFile}
+     * and the path matches the already-loaded source (Reload).
+     */
+    private int resolveTrackIndexForOpen(Path path, boolean reusePodTrackIndexIfSameFile) throws IOException {
+        String lower = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".pod")) {
+            return 0;
+        }
+        List<PodTrackChoice> choices = PodTrackLoader.listPodTrackChoices(path);
+        if (choices.isEmpty()) {
+            throw new IOException("No tracks found in POD archive");
+        }
+        if (choices.size() == 1) {
+            return 0;
+        }
+        if (reusePodTrackIndexIfSameFile && currentSource != null) {
+            try {
+                if (Files.isSameFile(path, currentSource)
+                        && currentTrackIndex >= 0
+                        && currentTrackIndex < choices.size()) {
+                    return currentTrackIndex;
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        Integer picked = promptSelectPodSitTrack(choices);
+        return picked == null ? -1 : picked;
+    }
+
+    private Integer promptSelectPodSitTrack(List<PodTrackChoice> choices) {
+        PodTrackChoice[] array = choices.toArray(PodTrackChoice[]::new);
+        JList<PodTrackChoice> list = new JList<>(array);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setSelectedIndex(0);
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(
+                    JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof PodTrackChoice c) {
+                    setText(c.listLabel());
+                }
+                return this;
+            }
+        });
+        Font menuFont = UIManager.getFont("Menu.font");
+        if (menuFont == null) {
+            menuFont = UIManager.getFont("MenuBar.font");
+        }
+        if (menuFont != null) {
+            list.setFont(menuFont);
+        }
+        JScrollPane scroll = new JScrollPane(list);
+        scroll.setPreferredSize(new Dimension(720, 380));
+
+        int option = JOptionPane.showConfirmDialog(
+                this,
+                scroll,
+                "Select level",
+                JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE);
+        if (option != JOptionPane.OK_OPTION) {
+            return null;
+        }
+        PodTrackChoice selected = list.getSelectedValue();
+        return selected != null ? selected.trackIndex() : null;
+    }
+
     private void reloadTrack() {
         if (currentSource == null) {
             showPlaceholder("No track is loaded yet.");
             return;
         }
-        openTrack(currentSource);
+        openTrack(currentSource, true);
     }
 
     private void extractModelsAndArt() {
@@ -1450,7 +1581,10 @@ public final class JTraxxMainWindow extends JFrame {
         dialog.add(scroll, BorderLayout.CENTER);
         JPanel south = new JPanel();
         JButton close = new JButton("Close");
-        close.addActionListener(event -> dialog.dispose());
+        close.addActionListener(event -> {
+            dialog.dispose();
+            refocusViewportLater();
+        });
         south.add(close);
         dialog.add(south, BorderLayout.SOUTH);
         dialog.pack();
@@ -1508,6 +1642,21 @@ public final class JTraxxMainWindow extends JFrame {
                 .append(System.lineSeparator());
         sb.append("Box objects: ").append(d.getBoxes().size()).append(System.lineSeparator());
         sb.append("Ground boxes: ").append(d.getGroundBoxes().size()).append(System.lineSeparator());
+        if (!d.getFlightTunnelLinks().isEmpty()) {
+            sb.append("Tunnel networks (TNL): ")
+                    .append(d.getFlightTunnelLinks().size())
+                    .append(System.lineSeparator());
+        }
+        if (!d.getFlightVideoPaths().isEmpty()) {
+            sb.append("Flight video refs: ")
+                    .append(d.getFlightVideoPaths().size())
+                    .append(System.lineSeparator());
+        }
+        if (!d.getFlightAuxiliaryResources().isEmpty()) {
+            sb.append("Flight auxiliary: ")
+                    .append(String.join(", ", d.getFlightAuxiliaryResources()))
+                    .append(System.lineSeparator());
+        }
         sb.append("Trucks: ").append(d.getTrucks().size()).append(System.lineSeparator());
         sb.append("Sounds: ").append(d.getSounds().size()).append(System.lineSeparator());
         sb.append("Animated textures: ").append(d.getAnimatedTextures().size()).append(System.lineSeparator());
@@ -2317,8 +2466,12 @@ public final class JTraxxMainWindow extends JFrame {
         okButton.addActionListener(event -> {
             applyChanges.run();
             dialog.dispose();
+            refocusViewportLater();
         });
-        cancelButton.addActionListener(event -> dialog.dispose());
+        cancelButton.addActionListener(event -> {
+            dialog.dispose();
+            refocusViewportLater();
+        });
         buttons.add(applyButton);
         buttons.add(okButton);
         buttons.add(cancelButton);
@@ -2346,6 +2499,9 @@ public final class JTraxxMainWindow extends JFrame {
             case CPR -> "CPR";
             case MTM2 -> "MTM2";
             case MTM1 -> "MTM1";
+            case TERMINAL_VELOCITY -> "TV";
+            case FURY3 -> "Fury3";
+            case HELLBENDER -> "Hellbender";
             case UNKNOWN -> "Unknown";
         };
         String type = switch (currentDocument.getTrackType()) {
@@ -2396,107 +2552,10 @@ public final class JTraxxMainWindow extends JFrame {
         rerender();
     }
 
-    private void cycleCprTextureAlignmentMode() {
-        SoftwareMapRenderer.CprAlignmentMode[] modes = SoftwareMapRenderer.CprAlignmentMode.values();
-        SoftwareMapRenderer.CprAlignmentMode current = renderer.getCprAlignmentMode();
-        int index = 0;
-        for (int i = 0; i < modes.length; i++) {
-            if (modes[i] == current) {
-                index = i;
-                break;
-            }
-        }
-        SoftwareMapRenderer.CprAlignmentMode next = modes[(index + 1) % modes.length];
-        renderer.setCprAlignmentMode(next);
-        statusLabel.setText("CPR texture alignment: " + formatCprAlignmentMode(next));
+    private void cycleFlightTerrainTextureRotation() {
+        flightTerrainTextureRotationQuarterTurns = (flightTerrainTextureRotationQuarterTurns + 1) & 3;
+        updateCameraLocationLabel();
         rerender();
-    }
-
-    private String formatCprAlignmentMode(SoftwareMapRenderer.CprAlignmentMode mode) {
-        return switch (mode) {
-            case FORCE_ZERO -> "force zero";
-            case MTM_HIGH_NIBBLE -> "MTM high nibble";
-            case CPR_LOW_NIBBLE -> "CPR low nibble";
-            case CPR_HIGH_NIBBLE -> "CPR high nibble";
-        };
-    }
-
-    private void cycleCprTextureIndexMode() {
-        SoftwareMapRenderer.CprTextureIndexMode[] modes = SoftwareMapRenderer.CprTextureIndexMode.values();
-        SoftwareMapRenderer.CprTextureIndexMode current = renderer.getCprTextureIndexMode();
-        int index = 0;
-        for (int i = 0; i < modes.length; i++) {
-            if (modes[i] == current) {
-                index = i;
-                break;
-            }
-        }
-        SoftwareMapRenderer.CprTextureIndexMode next = modes[(index + 1) % modes.length];
-        renderer.setCprTextureIndexMode(next);
-        statusLabel.setText("CPR texture index: " + formatCprTextureIndexMode(next));
-        rerender();
-    }
-
-    private String formatCprTextureIndexMode(SoftwareMapRenderer.CprTextureIndexMode mode) {
-        return switch (mode) {
-            case LOW12_SAFE_FALLBACK -> "low12 safe fallback";
-            case LOW12_ONLY -> "low12 only";
-            case LOW8_ONLY -> "low8 only";
-            case HIGH8_ONLY -> "high8 only";
-            case SWAPPED12_ONLY -> "swapped12 only";
-            case HIGH12_SHIFT4 -> "high12>>4";
-        };
-    }
-
-    private void cycleCprTextureIndexMaskMode() {
-        SoftwareMapRenderer.CprTextureIndexMaskMode[] modes = SoftwareMapRenderer.CprTextureIndexMaskMode.values();
-        SoftwareMapRenderer.CprTextureIndexMaskMode current = renderer.getCprTextureIndexMaskMode();
-        int index = 0;
-        for (int i = 0; i < modes.length; i++) {
-            if (modes[i] == current) {
-                index = i;
-                break;
-            }
-        }
-        SoftwareMapRenderer.CprTextureIndexMaskMode next = modes[(index + 1) % modes.length];
-        renderer.setCprTextureIndexMaskMode(next);
-        statusLabel.setText("CPR texture index mask: " + formatCprTextureIndexMaskMode(next));
-        rerender();
-    }
-
-    private String formatCprTextureIndexMaskMode(SoftwareMapRenderer.CprTextureIndexMaskMode mode) {
-        return switch (mode) {
-            case NONE -> "none";
-            case CLEAR_BIT11 -> "clear bit11 (0x800)";
-            case CLEAR_BIT10 -> "clear bit10 (0x400)";
-            case CLEAR_BITS10_11 -> "clear bits10-11";
-        };
-    }
-
-    private void cycleCprTextureTransformMode() {
-        SoftwareMapRenderer.CprAlignmentTransformMode[] modes = SoftwareMapRenderer.CprAlignmentTransformMode.values();
-        SoftwareMapRenderer.CprAlignmentTransformMode current = renderer.getCprAlignmentTransformMode();
-        int index = 0;
-        for (int i = 0; i < modes.length; i++) {
-            if (modes[i] == current) {
-                index = i;
-                break;
-            }
-        }
-        SoftwareMapRenderer.CprAlignmentTransformMode next = modes[(index + 1) % modes.length];
-        renderer.setCprAlignmentTransformMode(next);
-        statusLabel.setText("CPR texture transform: " + formatCprTextureTransformMode(next));
-        rerender();
-    }
-
-    private String formatCprTextureTransformMode(SoftwareMapRenderer.CprAlignmentTransformMode mode) {
-        return switch (mode) {
-            case IDENTITY -> "identity";
-            case ROTATE_ONLY -> "rotate-only";
-            case MIRROR_ONLY -> "mirror-only";
-            case SWAP_ROT_MIRROR -> "swap rot/mirror";
-            case XOR_MIRROR -> "xor mirror";
-        };
     }
 
     private void updateGridModeButtonText() {
@@ -4419,20 +4478,15 @@ public final class JTraxxMainWindow extends JFrame {
                 viewportPanel.setCourseEditOverlay(null, null, null, null, null, null);
             }
             updateCameraLocationLabel();
-            statusLabel.setText("Viewport updated" + debugRenderModeSuffix());
+            statusLabel.setText("Viewport updated");
         } catch (Exception ex) {
-            statusLabel.setText("Render failed");
+            String detail = ex.getMessage();
+            statusLabel.setText(
+                    detail == null || detail.isBlank()
+                            ? "Render failed: " + ex.getClass().getSimpleName()
+                            : "Render failed: " + detail);
+            ex.printStackTrace();
         }
-    }
-
-    private String debugRenderModeSuffix() {
-        if (currentDocument == null || currentDocument.getTerrain().getRawBytesPerCell() != 2) {
-            return "";
-        }
-        return " | CPR align=" + formatCprAlignmentMode(renderer.getCprAlignmentMode())
-                + ", index=" + formatCprTextureIndexMode(renderer.getCprTextureIndexMode())
-                + ", mask=" + formatCprTextureIndexMaskMode(renderer.getCprTextureIndexMaskMode())
-                + ", xform=" + formatCprTextureTransformMode(renderer.getCprAlignmentTransformMode());
     }
 
     private int viewportRenderWidth() {
@@ -4495,7 +4549,8 @@ public final class JTraxxMainWindow extends JFrame {
                     selectedBoxIndex,
                     terrainGridExtentMode,
                     showColliderBoxesCheckBox.isSelected(),
-                    displayGamma);
+                    displayGamma,
+                    flightTerrainTextureRotationQuarterTurns);
         }
 
         float effectiveFov = clamp(60.0f / Math.max(0.1f, zoomSlider.getValue() / 100.0f), 12.0f, 120.0f);
@@ -4526,7 +4581,8 @@ public final class JTraxxMainWindow extends JFrame {
                 1,
                 terrainGridExtentMode,
                 showColliderBoxesCheckBox.isSelected(),
-                displayGamma);
+                displayGamma,
+                flightTerrainTextureRotationQuarterTurns);
     }
 
     private RenderFrame createMiniMapFrame() {
@@ -4604,9 +4660,37 @@ public final class JTraxxMainWindow extends JFrame {
             miniMapPanel.setDirectionOverlay(null, null, null, null);
             return;
         }
-        int frameX = Math.round((((Number) cameraXSpinner.getValue()).intValue() / (float) activeTrackWorldExtent()) * 179.0f);
-        int frameY = 179 - Math.round((((Number) cameraYSpinner.getValue()).intValue() / (float) activeTrackWorldExtent()) * 179.0f);
+        int frameX = Math.round(
+                (((Number) cameraXSpinner.getValue()).intValue() / (float) activeTrackWorldExtent()) * MINIMAP_FRAME_EXTENT);
+        int frameY = MINIMAP_FRAME_EXTENT
+                - Math.round(
+                        (((Number) cameraYSpinner.getValue()).intValue() / (float) activeTrackWorldExtent())
+                                * MINIMAP_FRAME_EXTENT);
         miniMapPanel.setDirectionOverlay(frameX, frameY, ((Number) yawSpinner.getValue()).doubleValue(), new Color(0, 220, 0));
+    }
+
+    private void handleMiniMapDoubleClick(int frameX, int frameY) {
+        if (currentDocument == null) {
+            return;
+        }
+        int extent = activeTrackWorldExtent();
+        if (extent <= 0) {
+            return;
+        }
+        int worldX = clampInt(
+                Math.round(frameX / (float) MINIMAP_FRAME_EXTENT * extent), 0, extent);
+        int worldY = clampInt(
+                Math.round((MINIMAP_FRAME_EXTENT - frameY) / (float) MINIMAP_FRAME_EXTENT * extent),
+                0,
+                extent);
+        updateCameraControls(() -> {
+            cameraXSpinner.setValue(worldX);
+            cameraYSpinner.setValue(worldY);
+        });
+        updateMiniMapMarker();
+        updateCameraLocationLabel();
+        rerender();
+        refocusViewportLater();
     }
 
     private void updateCameraLocationLabel() {
@@ -4614,8 +4698,19 @@ public final class JTraxxMainWindow extends JFrame {
         int x = clampInt(Math.round(((Number) cameraXSpinner.getValue()).intValue() / 64.0f), 0, g);
         int y = clampInt(Math.round(((Number) cameraYSpinner.getValue()).intValue() / 64.0f), 0, g);
         int z = clampInt(Math.round((((Number) cameraZSpinner.getValue()).intValue() / 8192.0f) * 768.0f), 0, 768);
-        cameraLocationLabel.setText(
-                "X " + x + "  Y " + y + "  Z " + z);
+        StringBuilder sb = new StringBuilder();
+        sb.append("X ").append(x).append("  Y ").append(y).append("  Z ").append(z);
+        if (currentDocument != null) {
+            TrackDocument.TrackOrigin o = currentDocument.getTrackOrigin();
+            if (o == TrackDocument.TrackOrigin.TERMINAL_VELOCITY
+                    || o == TrackDocument.TrackOrigin.FURY3
+                    || o == TrackDocument.TrackOrigin.HELLBENDER) {
+                sb.append("  |  Flight tex rot +")
+                        .append(flightTerrainTextureRotationQuarterTurns)
+                        .append("/4");
+            }
+        }
+        cameraLocationLabel.setText(sb.toString());
     }
 
     private BufferedImage toImage(RenderFrame frame) {
@@ -4628,12 +4723,20 @@ public final class JTraxxMainWindow extends JFrame {
         JOptionPane.showMessageDialog(this, message, "JTraxx", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    private void applyLoadedTrack(Path path, TrackLoadResult result) {
+    private void applyLoadedTrack(Path path, TrackLoadResult result, int trackIndex) {
         currentDocument = result.document();
         currentSource = path;
+        currentTrackIndex = trackIndex;
         selectedCourseIndex = 0;
+        TrackDocument.TrackOrigin origin = result.document().getTrackOrigin();
+        flightTerrainTextureRotationQuarterTurns =
+                (origin == TrackDocument.TrackOrigin.TERMINAL_VELOCITY
+                                || origin == TrackDocument.TrackOrigin.FURY3)
+                        ? 3
+                        : 0;
         refreshCameraSpinnerBoundsToMatchTrack();
         resetCameraToTrack();
+        updateCameraLocationLabel();
         refreshLabels();
         rebuildCoursePanel();
         rebuildSceneBrowser();
@@ -4690,6 +4793,7 @@ public final class JTraxxMainWindow extends JFrame {
             selectedCourseEditSegmentIndex = -1;
             viewportPanel.setCourseEditOverlay(null, null, null, null, null, null);
             rerender();
+            refocusViewportLater();
         });
         courseButtonGroup.add(button);
         courseSelectionPanel.add(button);
@@ -4926,6 +5030,7 @@ public final class JTraxxMainWindow extends JFrame {
             box.setPhi(((Number) phiSpinner.getValue()).floatValue());
             box.setPsi(((Number) psiSpinner.getValue()).floatValue());
             applyObjectChanges(selected.key(), "Updated box properties");
+            refocusViewportLater();
         });
         panel.add(apply, BorderLayout.SOUTH);
         return panel;
@@ -4966,6 +5071,7 @@ public final class JTraxxMainWindow extends JFrame {
             truck.setPhi(((Number) phiSpinner.getValue()).floatValue());
             truck.setPsi(((Number) psiSpinner.getValue()).floatValue());
             applyObjectChanges(selected.key(), "Updated truck properties");
+            refocusViewportLater();
         });
         panel.add(apply, BorderLayout.SOUTH);
         return panel;
@@ -5003,16 +5109,22 @@ public final class JTraxxMainWindow extends JFrame {
 
         JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 6));
         JButton paint = new JButton("Paint");
-        paint.addActionListener(event -> paintSelectedGroundBoxFaces(
-                groundBox,
-                paintFace.isSelected(),
-                paintSides.isSelected(),
-                paintTopBottom.isSelected(),
-                paintAll.isSelected(),
-                selected.key()));
+        paint.addActionListener(event -> {
+            paintSelectedGroundBoxFaces(
+                    groundBox,
+                    paintFace.isSelected(),
+                    paintSides.isSelected(),
+                    paintTopBottom.isSelected(),
+                    paintAll.isSelected(),
+                    selected.key());
+            refocusViewportLater();
+        });
         buttons.add(paint);
         JButton textures = new JButton("Textures...");
-        textures.addActionListener(event -> showTextureViewer());
+        textures.addActionListener(event -> {
+            showTextureViewer();
+            refocusViewportLater();
+        });
         buttons.add(textures);
         JButton apply = new JButton("Apply");
         apply.addActionListener(event -> {
@@ -5030,8 +5142,13 @@ public final class JTraxxMainWindow extends JFrame {
             groundBox.setUpper(upper);
             updateGroundBoxDerivedFields(groundBox);
             applyObjectChanges(selected.key(), "Updated ground box properties");
+            refocusViewportLater();
         });
         buttons.add(apply);
+        installViewportRefocus(paintFace);
+        installViewportRefocus(paintSides);
+        installViewportRefocus(paintTopBottom);
+        installViewportRefocus(paintAll);
         panel.add(buttons, BorderLayout.SOUTH);
         return panel;
     }
@@ -5248,6 +5365,15 @@ public final class JTraxxMainWindow extends JFrame {
 
     private JMenuItem menuItem(String label, java.awt.event.ActionListener listener) {
         JMenuItem item = new JMenuItem(label);
+        item.addActionListener(event -> {
+            listener.actionPerformed(event);
+            refocusViewportLater();
+        });
+        return item;
+    }
+
+    private JMenuItem menuItemWithoutViewportRefocus(String label, java.awt.event.ActionListener listener) {
+        JMenuItem item = new JMenuItem(label);
         item.addActionListener(listener);
         return item;
     }
@@ -5288,6 +5414,7 @@ public final class JTraxxMainWindow extends JFrame {
         button.setFocusable(false);
         button.setMargin(new Insets(4, 8, 4, 8));
         button.addActionListener(listener);
+        installViewportRefocus(button);
         return button;
     }
 
@@ -5305,6 +5432,7 @@ public final class JTraxxMainWindow extends JFrame {
     private void addFolderRow(JPanel form, String label, JTextField field) {
         JButton browse = new JButton("Browse...");
         browse.addActionListener(event -> browseForFolder(field));
+        installViewportRefocus(browse);
         form.add(new JLabel(label));
         form.add(field);
         form.add(browse);
@@ -5403,11 +5531,61 @@ public final class JTraxxMainWindow extends JFrame {
         return button;
     }
 
+    private void refocusViewportLater() {
+        SwingUtilities.invokeLater(() -> {
+            if (viewportPanel.isDisplayable()) {
+                viewportPanel.requestFocusInWindow();
+            }
+        });
+    }
+
+    private void installViewportRefocus(AbstractButton button) {
+        if (button == null) {
+            return;
+        }
+        button.addActionListener(event -> refocusViewportLater());
+    }
+
     private static void applySystemLookAndFeel() {
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception ignored) {
             // Default look and feel is acceptable for the first shell.
+        }
+    }
+
+    /**
+     * Keeps toolbar, sidebar, viewport chrome, and status text aligned with the menu bar size.
+     * On Windows the menubar often uses the OS caption font while other controls inherit a larger UI font.
+     */
+    private void applyShellFontMatchingMenuBar() {
+        Font base = UIManager.getFont("Menu.font");
+        if (base == null) {
+            base = UIManager.getFont("MenuBar.font");
+        }
+        if (base == null && getJMenuBar() != null) {
+            base = getJMenuBar().getFont();
+        }
+        if (base == null) {
+            return;
+        }
+        Container content = getContentPane();
+        for (int i = 0; i < content.getComponentCount(); i++) {
+            applyFontTree(content.getComponent(i), base);
+        }
+        trackLabel.setFont(base.deriveFont(Font.BOLD));
+    }
+
+    private static void applyFontTree(Component c, Font font) {
+        if (c instanceof JComponent jc) {
+            jc.setFont(font);
+        } else {
+            c.setFont(font);
+        }
+        if (c instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                applyFontTree(child, font);
+            }
         }
     }
 

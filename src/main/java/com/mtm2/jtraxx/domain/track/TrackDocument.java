@@ -2,6 +2,7 @@ package com.mtm2.jtraxx.domain.track;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Portable root domain object derived from the legacy TrackPOD seam.
@@ -14,7 +15,13 @@ public final class TrackDocument {
         UNKNOWN,
         MTM1,
         MTM2,
-        CPR
+        CPR,
+        /** Terminal Velocity (1995) and structurally compatible POD/LVL data. */
+        TERMINAL_VELOCITY,
+        /** Fury³ POD/LVL (Terminal Reality, POD family shared with TV). */
+        FURY3,
+        /** Hellbender: TV-family LVL plus extended trailer lines (cutscenes, ground extensions). */
+        HELLBENDER
     }
 
     private String sourceName;
@@ -60,6 +67,9 @@ public final class TrackDocument {
     private final ArenaParameters arena = new ArenaParameters();
     private byte[] ra0 = new byte[65536];
     private byte[] ra1 = new byte[65536];
+    private final List<FlightTunnelLink> flightTunnelLinks = new ArrayList<>();
+    private final List<String> flightVideoPaths = new ArrayList<>();
+    private final List<String> flightAuxiliaryResources = new ArrayList<>();
 
     public String getSourceName() {
         return sourceName;
@@ -339,6 +349,27 @@ public final class TrackDocument {
         return groundBoxes;
     }
 
+    /**
+     * Tunnel networks referenced from Terminal-Reality-family levels (parsed from {@code .TNL}).
+     */
+    public List<FlightTunnelLink> getFlightTunnelLinks() {
+        return flightTunnelLinks;
+    }
+
+    /**
+     * Video/cutscene paths discovered in LVL trailers ({@code .smk}, {@code .tvi}, etc.).
+     */
+    public List<String> getFlightVideoPaths() {
+        return flightVideoPaths;
+    }
+
+    /**
+     * Extra resource titles from Hellbender LVL extensions (e.g. {@code .crs}, {@code .glt}).
+     */
+    public List<String> getFlightAuxiliaryResources() {
+        return flightAuxiliaryResources;
+    }
+
     public List<RaceTrackTexture> getRaceTrackTextures() {
         return raceTrackTextures;
     }
@@ -375,14 +406,31 @@ public final class TrackDocument {
         this.ra1 = ra1;
     }
 
+    /**
+     * Normalized resource key for BIN models: uppercase basename only (no POD path), so {@code DATA\\X.BIN} and
+     * {@code X.BIN} are the same mesh slot.
+     */
+    public static String modelBasenameKey(String name) {
+        if (name == null) {
+            return "";
+        }
+        String upper = name.trim().toUpperCase(Locale.ROOT);
+        int slash = Math.max(upper.lastIndexOf('/'), upper.lastIndexOf('\\'));
+        return slash >= 0 ? upper.substring(slash + 1) : upper;
+    }
+
     public TrackModel getOrCreateModel(String name) {
+        String key = modelBasenameKey(name);
+        if (key.isEmpty()) {
+            key = name != null ? name : "";
+        }
         for (TrackModel model : models) {
-            if (model.getName().equalsIgnoreCase(name)) {
+            if (modelBasenameKey(model.getName()).equals(key)) {
                 return model;
             }
         }
         TrackModel model = new TrackModel();
-        model.setName(name);
+        model.setName(key);
         models.add(model);
         return model;
     }
@@ -412,6 +460,46 @@ public final class TrackDocument {
         }
     }
 
+    /**
+     * Parsed tunnel spine data from a {@code .TNL} file (Terminal Velocity family).
+     */
+    public static final class FlightTunnelLink {
+        private final String sourceLvlEntryName;
+        private final String tnlTitle;
+        private final int declaredSegmentCount;
+        private final List<int[]> segmentCornerLines;
+
+        public FlightTunnelLink(
+                String sourceLvlEntryName,
+                String tnlTitle,
+                int declaredSegmentCount,
+                List<int[]> segmentCornerLines) {
+            this.sourceLvlEntryName = sourceLvlEntryName != null ? sourceLvlEntryName : "";
+            this.tnlTitle = tnlTitle != null ? tnlTitle : "";
+            this.declaredSegmentCount = declaredSegmentCount;
+            this.segmentCornerLines = segmentCornerLines != null ? List.copyOf(segmentCornerLines) : List.of();
+        }
+
+        public String getSourceLvlEntryName() {
+            return sourceLvlEntryName;
+        }
+
+        public String getTnlTitle() {
+            return tnlTitle;
+        }
+
+        public int getDeclaredSegmentCount() {
+            return declaredSegmentCount;
+        }
+
+        /**
+         * First data line of each tunnel segment (five comma-separated ints from the game file).
+         */
+        public List<int[]> getSegmentCornerLines() {
+            return segmentCornerLines;
+        }
+    }
+
     public static final class TrackPalette {
         private String name;
         private byte[] actData;
@@ -438,6 +526,11 @@ public final class TrackDocument {
         private int gridSize = 256;
         /** 1 = classic MTM byte heights; 2 = little-endian uint16 per cell (observed in some CPR RAW files). */
         private int rawBytesPerCell = 1;
+        /**
+         * {@code CLR} bytes per terrain cell: {@code 2} for MTM/CPR (texture index + alignment), {@code 1} for
+         * Terminal-Reality flight maps (single texture id per cell, 256×256 = 65536-byte {@code CLR}).
+         */
+        private int clrBytesPerCell = 2;
         private String rawName;
         private String clrName;
         private String lteName;
@@ -474,6 +567,14 @@ public final class TrackDocument {
 
         public void setRawBytesPerCell(int rawBytesPerCell) {
             this.rawBytesPerCell = rawBytesPerCell == 2 ? 2 : 1;
+        }
+
+        public int getClrBytesPerCell() {
+            return clrBytesPerCell;
+        }
+
+        public void setClrBytesPerCell(int clrBytesPerCell) {
+            this.clrBytesPerCell = clrBytesPerCell == 1 ? 1 : 2;
         }
 
         public int rawCellCount() {
@@ -611,15 +712,38 @@ public final class TrackDocument {
                 if (fromClr != null) {
                     terrain.setGridSize(fromClr);
                 } else {
-                    Integer fromLte = squareSideFromBytes(lte, 7);
-                    if (fromLte != null) {
-                        terrain.setGridSize(fromLte);
+                    Integer fromClr8 = squareSideFromBytes(clr, 1);
+                    if (fromClr8 != null) {
+                        terrain.setGridSize(fromClr8);
                     } else {
-                        terrain.setGridSize(256);
+                        Integer fromLte = squareSideFromBytes(lte, 7);
+                        if (fromLte != null) {
+                            terrain.setGridSize(fromLte);
+                        } else {
+                            terrain.setGridSize(256);
+                        }
                     }
                 }
             }
+            inferClrBytesPerCell(terrain);
             terrain.refreshRawLegacyHeightStats();
+        }
+
+        private static void inferClrBytesPerCell(TrackTerrain terrain) {
+            byte[] clr = terrain.getClrData();
+            int g = terrain.getGridSize();
+            if (g < 8 || clr == null) {
+                terrain.setClrBytesPerCell(2);
+                return;
+            }
+            int cells = g * g;
+            if (clr.length == cells) {
+                terrain.setClrBytesPerCell(1);
+            } else if (clr.length == cells * 2) {
+                terrain.setClrBytesPerCell(2);
+            } else {
+                terrain.setClrBytesPerCell(2);
+            }
         }
 
         private static TerrainRawLayout tryInferRawLayout(byte[] raw) {

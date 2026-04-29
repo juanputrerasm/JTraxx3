@@ -17,7 +17,8 @@ public final class PodArchiveReader {
     private static final int POD_COMMENT_SIZE = 80;
     private static final int POD_ENTRY_NAME_SIZE = 32;
     private static final int POD_ENTRY_SIZE = 40;
-    private static final int MAX_REASONABLE_ITEMS = 4096;
+    /** Hellbender {@code GAME.POD} and later titles exceed 4k table entries. */
+    private static final int MAX_REASONABLE_ITEMS = 8192;
 
     public PodArchive read(Path path) throws IOException {
         byte[] bytes = Files.readAllBytes(path);

@@ -12,10 +12,12 @@ import com.mtm2.jtraxx.domain.track.TrackDocument.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
+import com.mtm2.jtraxx.io.SitTrackOriginDetector;
 import com.mtm2.jtraxx.io.txx.TxxTrackReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -29,6 +31,26 @@ import java.util.Optional;
  * texture-remapping, and software rendering parity are implemented.
  */
 public final class PodTrackLoader {
+
+    /**
+     * One selectable track inside a POD (embedded {@code .SIT} or Terminal-Reality {@code .LVL}).
+     *
+     * @param trackIndex index passed to {@link #load(Path, int)}
+     * @param entryName full POD entry path (e.g. {@code LEVELS\\FOO.SIT} or {@code LEVELS\\FOO.LVL})
+     * @param displayName human-facing label (race / level name when present, else derived from entry)
+     */
+    public record PodTrackChoice(int trackIndex, String entryName, String displayName, boolean tunnelWorld) {
+        public PodTrackChoice(int trackIndex, String entryName, String displayName) {
+            this(trackIndex, entryName, displayName, false);
+        }
+
+        /** Text for multi-track pickers: title, tunnel hint, and full POD entry path. */
+        public String listLabel() {
+            String tunnelMark = tunnelWorld ? "tunnel · " : "";
+            return displayName + " — " + tunnelMark + entryName;
+        }
+    }
+
     private static final int LEGACY_PALETTE_SIZE = 256 * 3;
     private static final int LEGACY_RENDERABLE_PALETTE_COLORS = 246;
     private static final byte[] DEFAULT_TEXTURE_PALETTE = Base64.getDecoder().decode(
@@ -46,38 +68,329 @@ public final class PodTrackLoader {
         this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
     }
 
+    /**
+     * Lists {@code .SIT} tracks when present; otherwise {@code .LVL} entries (Terminal Velocity family PODs).
+     */
+    public static List<PodTrackChoice> listPodTrackChoices(Path podPath) throws IOException {
+        PodArchive archive = new PodArchiveReader().read(podPath);
+        List<PodArchive.Entry> sitEntries = archive.getEntriesByExtension(".SIT");
+        if (!sitEntries.isEmpty()) {
+            List<PodTrackChoice> out = new ArrayList<>(sitEntries.size());
+            for (int i = 0; i < sitEntries.size(); i++) {
+                PodArchive.Entry entry = sitEntries.get(i);
+                byte[] sitBytes = archive.getEntryBytes(entry);
+                String label = displayNameForSitEntry(sitBytes, entry);
+                out.add(new PodTrackChoice(i, entry.name(), label, false));
+            }
+            return List.copyOf(out);
+        }
+        List<PodArchive.Entry> lvlEntries = flightSurfaceLvlEntries(archive);
+        if (lvlEntries.isEmpty()) {
+            if (!archive.getEntriesByExtension(".LVL").isEmpty()) {
+                throw new IOException(
+                        "No surface LVL tracks in POD (only tunnel/interior levels). Tunnel levels are not supported.");
+            }
+            throw new IOException("No SIT or LVL tracks found in POD archive: " + podPath);
+        }
+        List<PodTrackChoice> out = new ArrayList<>(lvlEntries.size());
+        for (int i = 0; i < lvlEntries.size(); i++) {
+            PodArchive.Entry entry = lvlEntries.get(i);
+            byte[] lvlBytes = archive.getEntryBytes(entry);
+            String label = displayNameForLvlEntry(lvlBytes, entry);
+            out.add(new PodTrackChoice(i, entry.name(), label, false));
+        }
+        return List.copyOf(out);
+    }
+
     public TrackDocument load(Path podPath, int trackIndex) throws IOException {
         progress("Opening POD archive", 5);
         PodArchive archive = archiveReader.read(podPath);
         List<PodArchive.Entry> sitEntries = archive.getEntriesByExtension(".SIT");
-        if (sitEntries.isEmpty()) {
-            throw new IOException("No SIT tracks found in POD archive: " + podPath);
-        }
-        if (trackIndex < 0 || trackIndex >= sitEntries.size()) {
-            throw new IOException("Track index out of range: " + trackIndex);
+        if (!sitEntries.isEmpty()) {
+            if (trackIndex < 0 || trackIndex >= sitEntries.size()) {
+                throw new IOException("Track index out of range: " + trackIndex);
+            }
+
+            TrackDocument document = new TrackDocument();
+            document.setSourceName(podPath.getFileName().toString());
+            document.setComment(archive.getComment());
+            progress("Reading SIT metadata", 12);
+            PodArchive.Entry sitEntry = sitEntries.get(trackIndex);
+            byte[] sitBytes = archive.getEntryBytes(sitEntry);
+            int embeddedTxxOffset = indexOfTraxxBinary(sitBytes);
+            if (embeddedTxxOffset >= 0) {
+                List<String> preambleLines = toLines(Arrays.copyOfRange(sitBytes, 0, embeddedTxxOffset));
+                TrackDocument.TrackOrigin preambleOrigin = SitTrackOriginDetector.fromSitLines(preambleLines);
+                TrackDocument.TrackOrigin magicOrigin =
+                        SitTrackOriginDetector.fromEmbeddedTraxxMagic(sitBytes, embeddedTxxOffset);
+                TrackDocument.TrackOrigin resolvedOrigin = resolveEmbeddedTrackOrigin(preambleOrigin, magicOrigin);
+                TrackDocument embedded = new TxxTrackReader(progressListener)
+                        .readWithReport(
+                                Arrays.copyOfRange(sitBytes, embeddedTxxOffset, sitBytes.length),
+                                sitEntry.name(),
+                                podPath.getParent())
+                        .document();
+                embedded.setTrackOrigin(resolvedOrigin);
+                embedded.setComment(archive.getComment());
+                progress("POD track loaded", 95);
+                return embedded;
+            }
+            parseSit(document, archive, sitEntry);
+            progress("POD track loaded", 95);
+            return document;
         }
 
+        List<PodArchive.Entry> lvlEntries = flightSurfaceLvlEntries(archive);
+        if (!lvlEntries.isEmpty()) {
+            return loadTerminalRealityPod(podPath, archive, lvlEntries, trackIndex);
+        }
+        if (!archive.getEntriesByExtension(".LVL").isEmpty()) {
+            throw new IOException(
+                    "This POD only contains tunnel/interior .LVL files (terrain slot uses .TNL). "
+                            + "Tunnel levels are not supported in JTraxx.");
+        }
+
+        throw new IOException("No SIT or LVL tracks found in POD archive: " + podPath);
+    }
+
+    /** Levels whose terrain slot references {@code .TNL} instead of {@code .RAW} (interior tunnel runs). */
+    private static List<PodArchive.Entry> flightSurfaceLvlEntries(PodArchive archive) {
+        List<PodArchive.Entry> all = archive.getEntriesByExtension(".LVL");
+        List<PodArchive.Entry> out = new ArrayList<>();
+        for (PodArchive.Entry e : all) {
+            if (!isTunnelFlightLvl(archive.getEntryBytes(e))) {
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    private TrackDocument loadTerminalRealityPod(
+            Path podPath, PodArchive archive, List<PodArchive.Entry> lvlEntries, int trackIndex) throws IOException {
+        if (trackIndex < 0 || trackIndex >= lvlEntries.size()) {
+            throw new IOException("Track index out of range: " + trackIndex);
+        }
         TrackDocument document = new TrackDocument();
         document.setSourceName(podPath.getFileName().toString());
         document.setComment(archive.getComment());
-        progress("Reading SIT metadata", 12);
-        PodArchive.Entry sitEntry = sitEntries.get(trackIndex);
-        byte[] sitBytes = archive.getEntryBytes(sitEntry);
-        int embeddedTxxOffset = indexOfTraxxBinary(sitBytes);
-        if (embeddedTxxOffset >= 0) {
-            TrackDocument embedded = new TxxTrackReader(progressListener)
-                    .readWithReport(
-                            Arrays.copyOfRange(sitBytes, embeddedTxxOffset, sitBytes.length),
-                            sitEntry.name(),
-                            podPath.getParent())
-                    .document();
-            embedded.setComment(archive.getComment());
-            progress("POD track loaded", 95);
-            return embedded;
+        document.setTrackOrigin(FlightPodOriginDetector.fromPodCommentAndPath(archive.getComment(), podPath));
+        PodArchive.Entry lvlEntry = lvlEntries.get(trackIndex);
+        if (isTunnelFlightLvl(archive.getEntryBytes(lvlEntry))) {
+            throw new IOException(
+                    "Tunnel/interior level is not supported (terrain references .TNL). Open a surface level instead.");
         }
-        parseSit(document, archive, sitEntry);
+        progress("Reading flight level " + lvlEntry.name(), 12);
+        parseTerminalRealityLvl(document, archive, lvlEntry);
         progress("POD track loaded", 95);
         return document;
+    }
+
+    private void parseTerminalRealityLvl(TrackDocument document, PodArchive archive, PodArchive.Entry lvlEntry) {
+        byte[] lvlBytes = archive.getEntryBytes(lvlEntry);
+        List<String> lines = toLines(lvlBytes);
+        if (lines.size() < 22) {
+            document.setPrefix(prefixFromName(lvlEntry.name()));
+            document.setTrackName(prettyLvlEntryTitle(lvlEntry));
+            return;
+        }
+
+        document.getTerrain().setGridSize(256);
+        document.getTerrain().setRawBytesPerCell(1);
+        document.setPrefix(prefixFromName(lvlEntry.name()));
+        document.setTrackName(displayNameForLvlLines(lines, lvlEntry));
+
+        String txtTitle = upper(lines.get(1));
+        if (!txtTitle.isBlank() && !txtTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, txtTitle).map(archive::getEntryBytes).ifPresent(document::setTextData);
+        }
+
+        String rawOrTnl = upper(lines.get(2));
+        document.getFlightTunnelLinks().clear();
+        if (rawOrTnl.endsWith(".TNL")) {
+            // Surface levels only; tunnel LVLs are excluded from load — kept for safety if a POD is edited.
+            resolveByTitle(archive, rawOrTnl)
+                    .ifPresent(entry -> document.getFlightTunnelLinks()
+                            .add(TunnelNetworkParser.parse(lvlEntry.name(), entry.title(), archive.getEntryBytes(entry))));
+        } else if (!rawOrTnl.isBlank() && !rawOrTnl.startsWith("NULL.")) {
+            resolveDataEntry(archive, rawOrTnl).ifPresent(entry -> {
+                document.getTerrain().setRawName(upper(lines.get(2)));
+                document.getTerrain().setRawData(archive.getEntryBytes(entry));
+            });
+        }
+
+        String clrTitle = upper(lines.get(3));
+        if (!clrTitle.isBlank() && !clrTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, clrTitle).ifPresent(entry -> {
+                document.getTerrain().setClrName(upper(lines.get(3)));
+                document.getTerrain().setClrData(archive.getEntryBytes(entry));
+            });
+        }
+
+        String actTitle = upper(lines.get(4));
+        if (!actTitle.isBlank() && !actTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, actTitle).ifPresent(entry -> {
+                document.getPalette().setName(entry.name());
+                document.getPalette().setActData(archive.getEntryBytes(entry));
+                String fogMapName = upper(entry.name().replace(".ACT", ".MAP"));
+                archive.findEntry("FOG\\" + fogMapName.substring(fogMapName.lastIndexOf('\\') + 1))
+                        .or(() -> archive.findEntryByTitle(fogMapName))
+                        .map(archive::getEntryBytes)
+                        .ifPresent(document::setFogMap);
+            });
+        }
+
+        progress("Reading terrain and palette", 28);
+        resolveByTitle(archive, upper(lines.get(5))).ifPresent(entry -> parseTex(document, archive, entry));
+        String ttyName = upper(lines.get(5)).replace(".TEX", ".TTY");
+        resolveByTitle(archive, ttyName).ifPresent(entry -> parseTty(document, archive, entry));
+
+        String skyTitle = upper(lines.get(10));
+        if (skyTitle.endsWith(".RAW") && !skyTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, skyTitle).ifPresent(entry -> installSkyRaw(document, archive, entry));
+        }
+
+        String modTitle = upper(lines.get(14));
+        if (!modTitle.isBlank() && !modTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, modTitle).map(archive::getEntryBytes).ifPresent(document::setMusicData);
+        }
+        String fogTitle = upper(lines.get(15));
+        if (!fogTitle.isBlank() && !fogTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, fogTitle).map(archive::getEntryBytes).ifPresent(document::setFogFog);
+        }
+        String lteTitle = upper(lines.get(16));
+        if (!lteTitle.isBlank() && !lteTitle.startsWith("NULL.")) {
+            resolveByTitle(archive, lteTitle).ifPresent(entry -> {
+                document.getTerrain().setLteName(upper(lines.get(16)));
+                document.getTerrain().setLteData(archive.getEntryBytes(entry));
+            });
+        }
+
+        document.setSunVector(parseIntegerTriplet(lines.get(17), document.getSunVector()));
+        document.setShadowIntensity(parseInt(lines.get(18), document.getShadowIntensity()));
+        document.setSunPosition(parseIntegerTriplet(lines.get(19), document.getSunPosition()));
+        document.setSunIntensity(parseInt(lines.get(20), document.getSunIntensity()));
+        document.setLevelValue(parseInt(lines.get(21), document.getLevelValue()));
+
+        TrackDocument.TrackTerrain.applyBlobInference(
+                document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
+
+        if (document.getTerrain().getRawData() != null && upper(lines.get(2)).endsWith(".RAW")) {
+            loadGroundBoxes(document, archive, lines.get(2));
+        }
+
+        parseFlightLvlTrailers(document, lines);
+
+        String defTitle = upper(lines.get(12));
+        if (!defTitle.isBlank() && !defTitle.startsWith("NULL.")) {
+            progress("Reading DEF objects", 72);
+            TerminalRealityDefLoader.loadObjects(document, archive, defTitle, modelDecoder, progressListener);
+            for (TrackModel model : document.getModels()) {
+                registerModelTextureReferences(document, archive, model);
+            }
+        }
+    }
+
+    private void installSkyRaw(TrackDocument document, PodArchive archive, PodArchive.Entry rawEntry) {
+        byte[] data = archive.getEntryBytes(rawEntry);
+        TrackTexture sky = new TrackTexture();
+        sky.setName(rawEntry.name());
+        sky.setData(data);
+        if (data.length == 65536) {
+            sky.setWidth(256);
+            sky.setHeight(256);
+        } else if (data.length == 4096) {
+            sky.setWidth(64);
+            sky.setHeight(64);
+        }
+        remapTextureToTrackPalette(document, archive, sky);
+        document.setSkyTexture(sky);
+    }
+
+    private void parseFlightLvlTrailers(TrackDocument document, List<String> lines) {
+        document.getFlightVideoPaths().clear();
+        document.getFlightAuxiliaryResources().clear();
+        for (int i = 22; i < lines.size(); i++) {
+            String t = lines.get(i).trim();
+            if (t.isEmpty() || t.startsWith(";")) {
+                continue;
+            }
+            String lower = t.toLowerCase(Locale.ROOT);
+            if (lower.equals("null")) {
+                continue;
+            }
+            if (lower.endsWith(".smk") || lower.endsWith(".tvi")) {
+                document.getFlightVideoPaths().add(upper(t));
+            }
+        }
+        if (document.getTrackOrigin() == TrackDocument.TrackOrigin.HELLBENDER) {
+            int g = indexOfLine(lines, "!New ground additions");
+            if (g >= 0 && g + 3 < lines.size()) {
+                String crs = lines.get(g + 2).trim();
+                String glt = lines.get(g + 3).trim();
+                if (!crs.isEmpty() && !crs.equalsIgnoreCase("null")) {
+                    document.getFlightAuxiliaryResources().add(upper(crs));
+                }
+                if (!glt.isEmpty() && !glt.equalsIgnoreCase("null")) {
+                    document.getFlightAuxiliaryResources().add(upper(glt));
+                }
+            }
+        }
+    }
+
+    private static String displayNameForLvlEntry(byte[] lvlBytes, PodArchive.Entry entry) {
+        return displayNameForLvlLines(linesFromSitBytes(lvlBytes), entry);
+    }
+
+    /** Tunnel interior levels reference a {@code .TNL} in the slot that normally holds terrain {@code .RAW}. */
+    private static boolean isTunnelFlightLvl(byte[] lvlBytes) {
+        List<String> lines = linesFromSitBytes(lvlBytes);
+        if (lines.size() < 3) {
+            return false;
+        }
+        String slot2 = lines.get(2).trim().toUpperCase(Locale.ROOT);
+        return slot2.endsWith(".TNL");
+    }
+
+    private static String displayNameForLvlLines(List<String> lines, PodArchive.Entry entry) {
+        if (lines.size() > 1) {
+            String hint = lines.get(1).trim();
+            if (!hint.isEmpty() && !hint.equalsIgnoreCase("null")) {
+                int dot = hint.lastIndexOf('.');
+                String base = dot > 0 ? hint.substring(0, dot) : hint;
+                if (!base.isBlank() && !base.equalsIgnoreCase("null")) {
+                    return base;
+                }
+            }
+        }
+        return prettyLvlEntryTitle(entry);
+    }
+
+    private static String prettyLvlEntryTitle(PodArchive.Entry entry) {
+        String name = entry.title();
+        String upper = name.toUpperCase(Locale.ROOT);
+        if (upper.endsWith(".LVL")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name;
+    }
+
+    private static TrackDocument.TrackOrigin resolveEmbeddedTrackOrigin(
+            TrackDocument.TrackOrigin preambleOrigin, TrackDocument.TrackOrigin magicOrigin) {
+        if (preambleOrigin == TrackDocument.TrackOrigin.CPR) {
+            return TrackDocument.TrackOrigin.CPR;
+        }
+        if (preambleOrigin == TrackDocument.TrackOrigin.MTM2) {
+            return TrackDocument.TrackOrigin.MTM2;
+        }
+        if (preambleOrigin == TrackDocument.TrackOrigin.MTM1) {
+            return magicOrigin == TrackDocument.TrackOrigin.MTM2
+                    ? TrackDocument.TrackOrigin.MTM2
+                    : TrackDocument.TrackOrigin.MTM1;
+        }
+        if (magicOrigin != TrackDocument.TrackOrigin.UNKNOWN) {
+            return magicOrigin;
+        }
+        return TrackDocument.TrackOrigin.MTM2;
     }
 
     private void parseSit(TrackDocument document, PodArchive archive, PodArchive.Entry sitEntry) throws IOException {
@@ -86,7 +399,7 @@ public final class PodTrackLoader {
             throw new IOException("SIT entry is empty: " + sitEntry.name());
         }
 
-        document.setTrackOrigin(detectPodTrackOrigin(lines));
+        document.setTrackOrigin(SitTrackOriginDetector.fromSitLines(lines));
 
         String lvlName = upper(lines.get(0));
         document.setPrefix(prefixFromName(lvlName));
@@ -136,38 +449,6 @@ public final class PodTrackLoader {
         parseStadium(document, archive, lines);
         progress("Reading backdrop", 92);
         parseBackdrop(document, archive, lines);
-    }
-
-    private static TrackDocument.TrackOrigin detectPodTrackOrigin(List<String> lines) {
-        // CPR adds a lot of race-car-specific state; MTM2 uses the C++ "ap.*" course-follow keys.
-        boolean cpr =
-                anyLineContains(lines, "vehicleFile")
-                        || anyLineContains(lines, "yourVehicleNumber")
-                        || anyLineContains(lines, "paceLaps")
-                        || anyLineContains(lines, "performanceScalar")
-                        || anyLineContains(lines, "*** More stuff ***");
-        if (cpr) {
-            return TrackDocument.TrackOrigin.CPR;
-        }
-
-        boolean mtm2 = anyLineContains(lines, "!ap.courseToFollow") || anyLineContains(lines, "ap.courseToFollow");
-        if (mtm2) {
-            return TrackDocument.TrackOrigin.MTM2;
-        }
-
-        return TrackDocument.TrackOrigin.MTM1;
-    }
-
-    private static boolean anyLineContains(List<String> lines, String needle) {
-        if (needle == null || needle.isEmpty()) {
-            return false;
-        }
-        for (String line : lines) {
-            if (line != null && line.contains(needle)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void parseLvl(TrackDocument document, PodArchive archive, PodArchive.Entry lvlEntry) {
@@ -676,7 +957,8 @@ public final class PodTrackLoader {
         progress((backdrop ? "Loading backdrop model " : "Loading model ") + requestedName, backdrop ? 93 : 76);
         TrackModel model = findOrCreateModel(document, requestedName);
         resolveByTitle(archive, requestedName).ifPresent(entry -> {
-            model.setName(entry.name());
+            String canonical = TrackDocument.modelBasenameKey(entry.name());
+            model.setName(canonical.isBlank() ? entry.name() : canonical);
             model.setData(archive.getEntryBytes(entry));
             try {
                 modelDecoder.decodeInto(model);
@@ -1091,6 +1373,53 @@ public final class PodTrackLoader {
             }
         }
         return -1;
+    }
+
+    private static String displayNameForSitEntry(byte[] sitBytes, PodArchive.Entry entry) {
+        int txxStart = indexOfTraxxBinary(sitBytes);
+        byte[] textPart = txxStart >= 0 ? Arrays.copyOfRange(sitBytes, 0, txxStart) : sitBytes;
+        List<String> lines = linesFromSitBytes(textPart);
+        Optional<String> raceName = readLineAfterLabel(lines, "!Race Track Name");
+        if (raceName.isPresent()) {
+            String trimmed = raceName.get().trim();
+            if (!trimmed.isEmpty()) {
+                return trimmed;
+            }
+        }
+        return prettySitEntryTitle(entry);
+    }
+
+    private static List<String> linesFromSitBytes(byte[] data) {
+        String text = new String(data, StandardCharsets.ISO_8859_1);
+        return Arrays.stream(text.split("\n", -1))
+                .map(line -> line.endsWith("\r") ? line.substring(0, line.length() - 1) : line)
+                .toList();
+    }
+
+    private static Optional<String> readLineAfterLabel(List<String> lines, String label) {
+        int index = indexOfLabelLine(lines, label);
+        if (index >= 0 && index + 1 < lines.size()) {
+            return Optional.of(lines.get(index + 1));
+        }
+        return Optional.empty();
+    }
+
+    private static int indexOfLabelLine(List<String> lines, String value) {
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).equals(value)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String prettySitEntryTitle(PodArchive.Entry entry) {
+        String name = entry.title();
+        String upper = name.toUpperCase(Locale.ROOT);
+        if (upper.endsWith(".SIT")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name;
     }
 
     private record ParseSurfaceResult(RaceTrackSurface surface, int nextIndex) {

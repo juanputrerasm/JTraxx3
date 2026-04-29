@@ -35,7 +35,12 @@ public record ViewportDefinition(
         int terrainMeshStep,
         TerrainGridExtentMode terrainGridExtentMode,
         boolean showColliderBoxes,
-        float displayGamma) {
+        float displayGamma,
+        /**
+         * Extra 90° steps (0–3) added to terrain texture corner rotation for Terminal-Reality flight maps (TV / Fury³ / Hellbender).
+         * Lets you align CLR tiles interactively when file decoding is uncertain.
+         */
+        int flightTerrainTextureRotationQuarterTurns) {
 
     public static final int TRACK_WORLD_SIZE = 256 * 64;
     public static final int GRID_CELL_SIZE = 64;
@@ -73,7 +78,8 @@ public record ViewportDefinition(
                 1,
                 TerrainGridExtentMode.SQUARE_WORLD_AABB,
                 true,
-                1.0f);
+                1.0f,
+                0);
     }
 
     public static ViewportDefinition fullTrack(int width, int height) {
@@ -109,7 +115,8 @@ public record ViewportDefinition(
                 -1,
                 TerrainGridExtentMode.SQUARE_WORLD_AABB,
                 true,
-                1.0f);
+                1.0f,
+                0);
     }
 
     public static ViewportDefinition focusedOnGridSpan(
@@ -134,7 +141,8 @@ public record ViewportDefinition(
             int selectedBoxIndex,
             TerrainGridExtentMode terrainGridExtentMode,
             boolean showColliderBoxes,
-            float displayGamma) {
+            float displayGamma,
+            int flightTerrainTextureRotationQuarterTurns) {
         int visibleWorldWidth = Math.max(GRID_CELL_SIZE, visibleGridSpan * GRID_CELL_SIZE);
         int visibleWorldHeight = Math.max(
                 GRID_CELL_SIZE,
@@ -171,7 +179,8 @@ public record ViewportDefinition(
                 1,
                 terrainGridExtentMode,
                 showColliderBoxes,
-                displayGamma);
+                displayGamma,
+                flightTerrainTextureRotationQuarterTurns);
     }
 
     public static ViewportDefinition perspective(
@@ -213,7 +222,8 @@ public record ViewportDefinition(
                 terrainMeshStep,
                 TerrainGridExtentMode.SQUARE_WORLD_AABB,
                 true,
-                1.0f);
+                1.0f,
+                0);
     }
 
     public static ViewportDefinition perspective(
@@ -243,7 +253,8 @@ public record ViewportDefinition(
             int terrainMeshStep,
             TerrainGridExtentMode terrainGridExtentMode,
             boolean showColliderBoxes,
-            float displayGamma) {
+            float displayGamma,
+            int flightTerrainTextureRotationQuarterTurns) {
         return new ViewportDefinition(
                 width,
                 height,
@@ -276,7 +287,8 @@ public record ViewportDefinition(
                 terrainMeshStep,
                 terrainGridExtentMode,
                 showColliderBoxes,
-                displayGamma);
+                displayGamma,
+                flightTerrainTextureRotationQuarterTurns);
     }
 
     public enum ProjectionMode {

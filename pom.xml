@@ -5,7 +5,7 @@
 
   <groupId>com.mtm2</groupId>
   <artifactId>jtraxx</artifactId>
-  <version>0.6.0</version>
+  <version>0.6.1</version>
   <name>JTraxx</name>
   <description>MTM2 map editor</description>
 

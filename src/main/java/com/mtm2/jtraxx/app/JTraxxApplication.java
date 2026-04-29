@@ -163,6 +163,7 @@ public final class JTraxxApplication {
 
         StringBuilder summary = new StringBuilder();
         summary.append("Imported ").append(document.getSourceName()).append(System.lineSeparator());
+        summary.append("Origin: ").append(document.getTrackOrigin()).append(System.lineSeparator());
         summary.append("Track: ").append(document.getTrackName())
                 .append(" / ")
                 .append(document.getLocaleName())
@@ -203,6 +204,8 @@ public final class JTraxxApplication {
                 .append(document.getSounds().size())
                 .append(", groundBoxes=")
                 .append(document.getGroundBoxes().size())
+                .append(", flightTunnels=")
+                .append(document.getFlightTunnelLinks().size())
                 .append(", raceTrackSurfaces=")
                 .append(document.getRaceTrackSurfaces().size())
                 .append(", raceTrackTextures=")
@@ -268,7 +271,8 @@ public final class JTraxxApplication {
                             -1,
                             ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB,
                             true,
-                            1.0f)
+                            1.0f,
+                            0)
                     : ViewportDefinition.fullTrack(options.renderWidth(), options.renderHeight());
         }
 

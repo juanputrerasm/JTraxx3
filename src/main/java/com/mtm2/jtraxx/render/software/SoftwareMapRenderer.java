@@ -1,6 +1,7 @@
 package com.mtm2.jtraxx.render.software;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
@@ -10,6 +11,7 @@ import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackModelPolygon;
 import com.mtm2.jtraxx.domain.track.TrackModelVertex;
+import com.mtm2.jtraxx.io.pod.TrackModelBinDecoder;
 import com.mtm2.jtraxx.render.api.MapRenderer;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
@@ -25,39 +27,14 @@ import java.util.Map;
  * a navigable perspective wireframe viewport.
  */
 public final class SoftwareMapRenderer implements MapRenderer {
-    public enum CprAlignmentMode {
-        FORCE_ZERO,
-        MTM_HIGH_NIBBLE,
-        CPR_LOW_NIBBLE,
-        CPR_HIGH_NIBBLE
-    }
-
-    public enum CprTextureIndexMode {
-        LOW12_SAFE_FALLBACK,
-        LOW12_ONLY,
-        LOW8_ONLY,
-        HIGH8_ONLY,
-        SWAPPED12_ONLY,
-        HIGH12_SHIFT4
-    }
-
-    public enum CprTextureIndexMaskMode {
-        NONE,
-        CLEAR_BIT11,
-        CLEAR_BIT10,
-        CLEAR_BITS10_11
-    }
-
-    public enum CprAlignmentTransformMode {
-        IDENTITY,
-        ROTATE_ONLY,
-        MIRROR_ONLY,
-        SWAP_ROT_MIRROR,
-        XOR_MIRROR
-    }
-
     private static final int LTE_STRIDE = 7;
     private static final float ALTITUDE_SCALE = 3.0f;
+    /**
+     * MTM/TXX POD meshes use {@code /64} from decoded vertex integers; Terminal-Reality flight POD models match
+     * in-world scale when using {@code /128} (BIN vertices are effectively 16.16-style fixed point vs. the map).
+     */
+    private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 128.0f;
+    private static final float LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR = 64.0f;
     private static final float NEAR_CLIP = 32.0f;
     private static final int TOPDOWN_BACKGROUND_COLOR = 0xFF5A2A1A;
     private static final int GRID_COLOR = 0xA0FFFFFF;
@@ -139,10 +116,6 @@ public final class SoftwareMapRenderer implements MapRenderer {
     private int textureArgbPaletteFingerprint;
     private final IdentityHashMap<TrackTexture, int[]> textureArgbByTexture = new IdentityHashMap<>();
     private final IdentityHashMap<TrackTexture, int[][]> terrainTexturePixelTablesByTexture = new IdentityHashMap<>();
-    private CprAlignmentMode cprAlignmentMode = CprAlignmentMode.MTM_HIGH_NIBBLE;
-    private CprTextureIndexMode cprTextureIndexMode = CprTextureIndexMode.LOW12_SAFE_FALLBACK;
-    private CprAlignmentTransformMode cprAlignmentTransformMode = CprAlignmentTransformMode.IDENTITY;
-    private CprTextureIndexMaskMode cprTextureIndexMaskMode = CprTextureIndexMaskMode.NONE;
 
     @Override
     public RenderFrame render(TrackDocument document, ViewportDefinition viewport) {
@@ -180,58 +153,6 @@ public final class SoftwareMapRenderer implements MapRenderer {
         textureArgbPaletteFingerprint = 0;
         topDownTerrainCachePixels = null;
         topDownTerrainCacheContentStamp = 0L;
-    }
-
-    public CprAlignmentMode getCprAlignmentMode() {
-        return cprAlignmentMode;
-    }
-
-    public void setCprAlignmentMode(CprAlignmentMode mode) {
-        CprAlignmentMode next = mode != null ? mode : CprAlignmentMode.FORCE_ZERO;
-        if (next == cprAlignmentMode) {
-            return;
-        }
-        cprAlignmentMode = next;
-        invalidateTextureArgbCaches();
-    }
-
-    public CprTextureIndexMode getCprTextureIndexMode() {
-        return cprTextureIndexMode;
-    }
-
-    public void setCprTextureIndexMode(CprTextureIndexMode mode) {
-        CprTextureIndexMode next = mode != null ? mode : CprTextureIndexMode.LOW12_SAFE_FALLBACK;
-        if (next == cprTextureIndexMode) {
-            return;
-        }
-        cprTextureIndexMode = next;
-        invalidateTextureArgbCaches();
-    }
-
-    public CprAlignmentTransformMode getCprAlignmentTransformMode() {
-        return cprAlignmentTransformMode;
-    }
-
-    public void setCprAlignmentTransformMode(CprAlignmentTransformMode mode) {
-        CprAlignmentTransformMode next = mode != null ? mode : CprAlignmentTransformMode.IDENTITY;
-        if (next == cprAlignmentTransformMode) {
-            return;
-        }
-        cprAlignmentTransformMode = next;
-        invalidateTextureArgbCaches();
-    }
-
-    public CprTextureIndexMaskMode getCprTextureIndexMaskMode() {
-        return cprTextureIndexMaskMode;
-    }
-
-    public void setCprTextureIndexMaskMode(CprTextureIndexMaskMode mode) {
-        CprTextureIndexMaskMode next = mode != null ? mode : CprTextureIndexMaskMode.NONE;
-        if (next == cprTextureIndexMaskMode) {
-            return;
-        }
-        cprTextureIndexMaskMode = next;
-        invalidateTextureArgbCaches();
     }
 
     private static void applyDisplayGamma(int[] pixels, float gamma) {
@@ -288,6 +209,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
         if (showTerrainGrid(viewport)) {
             drawGridTopDown(pixels, width, height, projection);
         }
+        renderRaceTrackLayerTopDown(document, viewport, palette, pixels, width, height, projection);
         renderCoursesTopDown(document, viewport, pixels, width, height, projection);
         if (viewport.showObjects()) {
             drawBoxesTopDown(document.getBoxes(), pixels, width, height, projection, viewport.selectedBoxIndex());
@@ -315,7 +237,16 @@ public final class SoftwareMapRenderer implements MapRenderer {
         Map<String, Integer> terrainTextureColors = buildRepresentativeTextureColors(document.getTextures(), palette);
 
         if (viewport.showBackdrop()) {
-            fillBackdropPerspective(document, pixels, width, height, camera, modelTextureColors, modelTexturesByName, palette);
+            fillBackdropPerspective(
+                    document,
+                    pixels,
+                    width,
+                    height,
+                    camera,
+                    modelTextureColors,
+                    modelTexturesByName,
+                    palette,
+                    modelVertexGeometryDivisor(document));
         }
         renderTerrainPerspective(document, viewport, pixels, depthBuffer, width, height, camera, palette);
         renderRaceTrackLayerPerspective(document, viewport, pixels, depthBuffer, width, height, camera, terrainTextureColors);
@@ -349,7 +280,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
             PerspectiveCamera camera,
             Map<String, Integer> modelTextureColors,
             Map<String, TrackTexture> modelTexturesByName,
-            int[] palette) {
+            int[] palette,
+            float modelGeometryDivisor) {
         TrackModel backdrop = document.getBackdrop();
         if (backdrop == null || !backdrop.isGeometryDecoded() || backdrop.getPolygons().isEmpty()) {
             return;
@@ -357,7 +289,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
         Vec3[] transformed = new Vec3[backdrop.getVertices().size()];
         for (int i = 0; i < backdrop.getVertices().size(); i++) {
-            transformed[i] = transformBackdropVertex(camera, backdrop.getVertices().get(i));
+            transformed[i] = transformBackdropVertex(camera, backdrop.getVertices().get(i), modelGeometryDivisor);
         }
         float[] backdropDepth = new float[width * height];
         Arrays.fill(backdropDepth, Float.POSITIVE_INFINITY);
@@ -472,8 +404,12 @@ public final class SoftwareMapRenderer implements MapRenderer {
         int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
         int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
         int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
-        int meshStep = effectivePerspectiveTerrainMeshStep(viewport, farClip);
+        boolean texturedTerrainQuads =
+                usesTerrainTextures(viewport) && !document.getTextures().isEmpty() && clr != null;
         boolean drawGrid = showTerrainGrid(viewport);
+        boolean needsPerCellTerrainMesh =
+                texturedTerrainQuads || drawGrid;
+        int meshStep = effectivePerspectiveTerrainMeshStep(viewport, farClip, needsPerCellTerrainMesh);
         int edgeColor = viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY
                 ? TRAXX_WIRE_GRID
                 : TERRAIN_GRID_SUBTLE;
@@ -597,8 +533,14 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
     }
 
-    private int effectivePerspectiveTerrainMeshStep(ViewportDefinition viewport, int farClipWorld) {
+    private int effectivePerspectiveTerrainMeshStep(
+            ViewportDefinition viewport, int farClipWorld, boolean needsPerCellTerrainMesh) {
         int user = Math.max(1, viewport.terrainMeshStep());
+        if (needsPerCellTerrainMesh && user <= 1) {
+            // Adaptive coarsening merged multiple terrain cells into one quad. That breaks textured fills
+            // (one CLR cell stretched) and wireframe / grid-overlay modes (grid lines only on merged bounds).
+            return 1;
+        }
         int farEff = Math.max(ViewportDefinition.GRID_CELL_SIZE * 8, farClipWorld);
         float diameterCells = (2.0f * farEff) / ViewportDefinition.GRID_CELL_SIZE;
         int adaptive = Math.max(1, (int) Math.ceil(diameterCells / ADAPTIVE_TERRAIN_MESH_DIAMETER_THRESHOLD_CELLS));
@@ -708,6 +650,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
         h = h * 31 + (lte == null ? 0 : Arrays.hashCode(lte));
         h = h * 31 + document.getTerrain().getGridSize();
         h = h * 31 + document.getTerrain().getRawBytesPerCell();
+        h = h * 31 + document.getTerrain().getClrBytesPerCell();
         h = h * 31 + document.getTextures().size();
         for (TrackTexture texture : document.getTextures()) {
             h = h * 31 + System.identityHashCode(texture);
@@ -947,6 +890,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int width,
             int height,
             PerspectiveCamera camera) {
+        float modelGeometryDivisor = modelVertexGeometryDivisor(document);
         Map<String, TrackModel> modelsByName = indexModels(document.getModels());
         for (int i = 0; i < document.getBoxes().size(); i++) {
             TrackBox box = document.getBoxes().get(i);
@@ -964,7 +908,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             }
             int wireColor = selected ? MODEL_WIREFRAME_SELECTED : MODEL_WIREFRAME;
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
-                drawModelBoxWireframe(model, box, pixels, width, height, camera, wireColor);
+                drawModelBoxWireframe(model, box, pixels, width, height, camera, wireColor, modelGeometryDivisor);
             } else {
                 int defaultColor = isDefaultBox(model, box) ? (selected ? DEFAULT_BOX_GRID_SELECTED : DEFAULT_BOX_GRID) : wireColor;
                 drawPrismWireframe(buildBoxPrism(box), pixels, width, height, camera, defaultColor);
@@ -993,6 +937,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
             Map<String, Integer> modelTextureColors,
             Map<String, TrackTexture> modelTexturesByName,
             int[] palette) {
+        float modelGeometryDivisor = modelVertexGeometryDivisor(document);
         Map<String, TrackModel> modelsByName = indexModels(document.getModels());
         for (int i = 0; i < document.getBoxes().size(); i++) {
             TrackBox box = document.getBoxes().get(i);
@@ -1002,7 +947,18 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
             TrackModel model = findModelForBox(modelsByName, box);
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
-                fillModelBox(model, box, pixels, depthBuffer, width, height, camera, modelTextureColors, modelTexturesByName, palette);
+                fillModelBox(
+                        model,
+                        box,
+                        pixels,
+                        depthBuffer,
+                        width,
+                        height,
+                        camera,
+                        modelTextureColors,
+                        modelTexturesByName,
+                        palette,
+                        modelGeometryDivisor);
             } else {
                 if (!viewport.showColliderBoxes() && isDefaultBox(model, box)) {
                     continue;
@@ -1179,7 +1135,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int localX,
             int localY) {
         int textureIndex = readTextureIndex(document, clr, terrainIndex);
-        int textureAlignment = effectiveTerrainTextureAlignment(document, clr, terrainIndex);
+        int textureAlignment =
+                applyFlightTerrainTextureRotationFudge(document, viewport, readTextureAlignment(document, clr, terrainIndex));
         int argb = sampleTextureColor(document.getTextures(), textureIndex, localX, localY, textureAlignment, palette);
         if (argb == 0) {
             int heightSample = raw != null && document.getTerrain().isRawCellSampleable(terrainIndex)
@@ -1190,13 +1147,36 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
 
         boolean useLegacyLteLighting = document.getTerrain().getRawBytesPerCell() != 2;
-        if (useLegacyLteLighting && lte != null && lte.length >= ((terrainIndex + 1) * LTE_STRIDE)) {
+        int gridCells = document.getTerrain().getGridSize() * document.getTerrain().getGridSize();
+        boolean mtmDenseLte = lte != null && lte.length >= gridCells * LTE_STRIDE;
+        if (useLegacyLteLighting
+                && mtmDenseLte
+                && terrainIndex >= 0
+                && (terrainIndex + 1) * LTE_STRIDE <= lte.length) {
             int light = Byte.toUnsignedInt(lte[terrainIndex * LTE_STRIDE]);
             argb = modulateColor(argb, 0.35f + (light / 255.0f) * 0.65f);
         }
 
         argb = applyWaterColor(document, viewport, raw, terrainIndex, localX, localY, argb);
         return argb;
+    }
+
+    /** Adds interactive 90° steps for flight-map CLR alignment (see {@link ViewportDefinition#flightTerrainTextureRotationQuarterTurns()}). */
+    private static int applyFlightTerrainTextureRotationFudge(
+            TrackDocument document, ViewportDefinition viewport, int alignment) {
+        int fudge = viewport.flightTerrainTextureRotationQuarterTurns() & 3;
+        if (fudge == 0) {
+            return alignment;
+        }
+        TrackOrigin origin = document.getTrackOrigin();
+        if (origin != TrackOrigin.TERMINAL_VELOCITY
+                && origin != TrackOrigin.FURY3
+                && origin != TrackOrigin.HELLBENDER) {
+            return alignment;
+        }
+        int mirror = alignment & 0x3000;
+        int rot = ((alignment >>> 14) + fudge) & 3;
+        return mirror | (rot << 14);
     }
 
     private int applyWaterColor(
@@ -1259,8 +1239,12 @@ public final class SoftwareMapRenderer implements MapRenderer {
         int v = (uv >>> 16) & 0xFFFF;
         int[] argbTex = getCachedTextureArgb(texture);
         if (argbTex != null) {
+            u = clamp(u, 0, width - 1);
+            v = clamp(v, 0, height - 1);
             return argbTex[u + v * width];
         }
+        u = clamp(u, 0, width - 1);
+        v = clamp(v, 0, height - 1);
         int paletteIndex = Byte.toUnsignedInt(data[u + v * width]);
         return palette[clamp(paletteIndex, 0, palette.length - 1)];
     }
@@ -1333,9 +1317,15 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return Math.round(start + (end - start) * (amount64 / (float) (ViewportDefinition.GRID_CELL_SIZE - 1)));
     }
 
-    private int readTextureIndex(byte[] clr, int terrainIndex) {
-        if (clr == null) {
+    private int readTextureIndex(byte[] clr, int terrainIndex, int clrBytesPerCell) {
+        if (clr == null || terrainIndex < 0) {
             return -1;
+        }
+        if (clrBytesPerCell == 1) {
+            if (terrainIndex >= clr.length) {
+                return -1;
+            }
+            return Byte.toUnsignedInt(clr[terrainIndex]);
         }
         int offset = terrainIndex * 2;
         if (offset + 1 >= clr.length) {
@@ -1345,9 +1335,44 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return value & 0x0FFF;
     }
 
+    /**
+     * TV/F3 1-byte CLR: low 6 bits texture index, high 2 bits 90° rotation, when texture count ≤ 64.
+     * Hellbender and other packs with &gt;64 textures use the full byte as index (no rotation bits).
+     */
+    private static boolean clrPacked6Texture2Rotation(TrackDocument document, int clrByte) {
+        int textureCount = document.getTextures().size();
+        return textureCount > 0 && textureCount <= 64 && (clrByte & 0x3F) < textureCount;
+    }
+
     private int readTextureIndex(TrackDocument document, byte[] clr, int terrainIndex) {
-        int normal = readTextureIndex(clr, terrainIndex);
-        if (document.getTerrain().getRawBytesPerCell() != 2 || clr == null) {
+        int stride = document.getTerrain().getClrBytesPerCell();
+        if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
+            int b = Byte.toUnsignedInt(clr[terrainIndex]);
+            TrackOrigin o = document.getTrackOrigin();
+            // TV/F3 always use low 6 bits as texture index and high 2 as rotation, even when TEX lists >64 entries
+            // (otherwise we treated the whole byte as an index and every tile looked “scrambled” on some level sets).
+            if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3) {
+                int idx6 = b & 0x3F;
+                int textureCount = document.getTextures().size();
+                if (textureCount > 0 && idx6 < textureCount) {
+                    return idx6;
+                }
+                if (textureCount > 0) {
+                    return Math.min(Math.max(b, 0), textureCount - 1);
+                }
+                return idx6;
+            }
+            if (clrPacked6Texture2Rotation(document, b)) {
+                return b & 0x3F;
+            }
+            int textureCount = document.getTextures().size();
+            if (textureCount > 0) {
+                return Math.min(Math.max(b, 0), textureCount - 1);
+            }
+            return b;
+        }
+        int normal = readTextureIndex(clr, terrainIndex, stride);
+        if (stride != 2 || document.getTerrain().getRawBytesPerCell() != 2 || clr == null) {
             return normal;
         }
         int offset = terrainIndex * 2;
@@ -1357,40 +1382,38 @@ public final class SoftwareMapRenderer implements MapRenderer {
         int lo = Byte.toUnsignedInt(clr[offset]);
         int hi = Byte.toUnsignedInt(clr[offset + 1]);
         int swapped = (hi | (lo << 8)) & 0x0FFF;
-        int high12 = ((lo | (hi << 8)) >>> 4) & 0x0FFF;
         int textureCount = document.getTextures().size();
         if (textureCount < 1) {
             return normal;
         }
-        int decoded = switch (cprTextureIndexMode) {
-            case LOW12_ONLY -> normal;
-            case LOW8_ONLY -> lo;
-            case HIGH8_ONLY -> hi;
-            case SWAPPED12_ONLY -> swapped;
-            case HIGH12_SHIFT4 -> high12;
-            case LOW12_SAFE_FALLBACK -> {
-                boolean normalValid = normal >= 0 && normal < textureCount;
-                boolean swappedValid = swapped >= 0 && swapped < textureCount;
-                if (!normalValid && swappedValid) {
-                    yield swapped;
+        boolean normalValid = normal >= 0 && normal < textureCount;
+        boolean swappedValid = swapped >= 0 && swapped < textureCount;
+        if (!normalValid && swappedValid) {
+            return swapped;
+        }
+        return normal;
+    }
+
+    private int readTextureAlignment(TrackDocument document, byte[] clr, int terrainIndex) {
+        int stride = document.getTerrain().getClrBytesPerCell();
+        if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
+            int b = Byte.toUnsignedInt(clr[terrainIndex]);
+            TrackOrigin o = document.getTrackOrigin();
+            if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3) {
+                int idx6 = b & 0x3F;
+                int textureCount = document.getTextures().size();
+                if (textureCount <= 0 || idx6 < textureCount) {
+                    return ((b >>> 6) & 3) << 14;
                 }
-                yield normal;
+                return 0;
             }
-        };
-        return applyCprTextureIndexMask(decoded);
-    }
-
-    private int applyCprTextureIndexMask(int index) {
-        return switch (cprTextureIndexMaskMode) {
-            case NONE -> index;
-            case CLEAR_BIT11 -> index & ~0x0800;
-            case CLEAR_BIT10 -> index & ~0x0400;
-            case CLEAR_BITS10_11 -> index & ~0x0C00;
-        };
-    }
-
-    private int readTextureAlignment(byte[] clr, int terrainIndex) {
-        if (clr == null) {
+            if (clrPacked6Texture2Rotation(document, b)) {
+                int rot = (b >>> 6) & 3;
+                return rot << 14;
+            }
+            return 0;
+        }
+        if (clr == null || stride != 2) {
             return 0;
         }
         int offset = terrainIndex * 2;
@@ -1401,48 +1424,48 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return value & 0xF000;
     }
 
-    private int effectiveTerrainTextureAlignment(TrackDocument document, byte[] clr, int terrainIndex) {
-        int alignment = readTextureAlignment(clr, terrainIndex);
-        if (document.getTerrain().getRawBytesPerCell() == 2) {
-            if (clr == null) {
-                return 0;
-            }
-            int offset = terrainIndex * 2;
-            if (offset + 1 >= clr.length) {
-                return 0;
-            }
-            int lo = Byte.toUnsignedInt(clr[offset]);
-            int hi = Byte.toUnsignedInt(clr[offset + 1]);
-            int value = lo | (hi << 8);
-            int base = switch (cprAlignmentMode) {
-                case MTM_HIGH_NIBBLE -> alignment;
-                case CPR_LOW_NIBBLE -> (value & 0x000F) << 12;
-                case CPR_HIGH_NIBBLE -> (value & 0xF000);
-                case FORCE_ZERO -> 0;
-            };
-            return applyCprAlignmentTransform(base);
+    private void renderRaceTrackLayerTopDown(
+            TrackDocument document,
+            ViewportDefinition viewport,
+            int[] palette,
+            int[] pixels,
+            int width,
+            int height,
+            Projection projection) {
+        if (document.getRaceTrackSurfaces().size() < 2 || viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY) {
+            return;
         }
-        return alignment;
-    }
-
-    private int applyCprAlignmentTransform(int alignment) {
-        int rot = (alignment >>> 14) & 0x3;
-        int mirror = (alignment >>> 12) & 0x3;
-        int mappedRot = rot;
-        int mappedMirror = mirror;
-        switch (cprAlignmentTransformMode) {
-            case ROTATE_ONLY -> mappedMirror = 0;
-            case MIRROR_ONLY -> mappedRot = 0;
-            case SWAP_ROT_MIRROR -> {
-                mappedRot = mirror;
-                mappedMirror = rot;
+        Map<String, Integer> textureColors = buildRepresentativeTextureColors(document.getTextures(), palette);
+        for (int i = 0; i + 1 < document.getRaceTrackSurfaces().size(); i++) {
+            TrackDocument.RaceTrackSurface a = document.getRaceTrackSurfaces().get(i);
+            TrackDocument.RaceTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
+            float[][] aPts = a.getPoints();
+            float[][] bPts = b.getPoints();
+            if (aPts == null || bPts == null) {
+                continue;
             }
-            case XOR_MIRROR -> mappedMirror = mirror ^ 0x3;
-            case IDENTITY -> {
-                // keep as-is
+            int laneCount = Math.min(aPts.length, bPts.length) - 1;
+            if (laneCount < 1) {
+                continue;
+            }
+            for (int lane = 0; lane < laneCount; lane++) {
+                int[] aw0 = raceTrackWorldTriplet(document, aPts[lane]);
+                int[] aw1 = raceTrackWorldTriplet(document, aPts[lane + 1]);
+                int[] bw0 = raceTrackWorldTriplet(document, bPts[lane]);
+                int[] bw1 = raceTrackWorldTriplet(document, bPts[lane + 1]);
+                int ax0 = projection.worldToPixelX(aw0[0]);
+                int ay0 = projection.worldToPixelY(aw0[1]);
+                int ax1 = projection.worldToPixelX(aw1[0]);
+                int ay1 = projection.worldToPixelY(aw1[1]);
+                int bx0 = projection.worldToPixelX(bw0[0]);
+                int by0 = projection.worldToPixelY(bw0[1]);
+                int bx1 = projection.worldToPixelX(bw1[0]);
+                int by1 = projection.worldToPixelY(bw1[1]);
+                int color = raceTrackSegmentColor(document, a, lane, textureColors);
+                fillTriangle2D(pixels, width, height, ax0, ay0, bx0, by0, bx1, by1, color);
+                fillTriangle2D(pixels, width, height, ax0, ay0, bx1, by1, ax1, ay1, color);
             }
         }
-        return ((mappedRot & 0x3) << 14) | ((mappedMirror & 0x3) << 12);
     }
 
     private void renderRaceTrackLayerPerspective(
@@ -1620,14 +1643,21 @@ public final class SoftwareMapRenderer implements MapRenderer {
         if (groundBox.getX() < 0 || groundBox.getX() >= renderTerrainGridCells || groundBox.getY() < 0 || groundBox.getY() >= renderTerrainGridCells) {
             return true;
         }
-        return Byte.toUnsignedInt(ra0[groundBox.getX() + (groundBox.getY() << 8)]) > 0;
+        int index = groundBox.getX() + groundBox.getY() * renderTerrainGridCells;
+        if (index < 0 || index >= ra0.length) {
+            return true;
+        }
+        return Byte.toUnsignedInt(ra0[index]) > 0;
     }
 
     private boolean groundBoxCovers(byte[] ra0, byte[] ra1, int x, int y, TrackGroundBox groundBox) {
         if (x < 0 || x >= renderTerrainGridCells || y < 0 || y >= renderTerrainGridCells) {
             return false;
         }
-        int index = x + (y << 8);
+        int index = x + y * renderTerrainGridCells;
+        if (ra0 == null || ra1 == null || index < 0 || index >= ra0.length || index >= ra1.length) {
+            return false;
+        }
         return Byte.toUnsignedInt(ra0[index]) <= groundBox.getLower()
                 && Byte.toUnsignedInt(ra1[index]) >= groundBox.getUpper();
     }
@@ -1736,7 +1766,8 @@ public final class SoftwareMapRenderer implements MapRenderer {
             PerspectiveCamera camera,
             Map<String, Integer> modelTextureColors,
             Map<String, TrackTexture> modelTexturesByName,
-            int[] palette) {
+            int[] palette,
+            float modelGeometryDivisor) {
         if (!hasModelGeometry(model)) {
             Vec3[] hull = buildBoxPrism(box);
             if (worldBoundsIntersectScreen(camera, hull, width, height)) {
@@ -1750,9 +1781,9 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
 
         Vec3[] transformed = new Vec3[model.getVertices().size()];
-        ModelAnchor anchor = modelAnchor(model);
+        ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
-            transformed[i] = transformModelVertex(model, box, model.getVertices().get(i), anchor);
+            transformed[i] = transformModelVertex(model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -1832,17 +1863,18 @@ public final class SoftwareMapRenderer implements MapRenderer {
             int width,
             int height,
             PerspectiveCamera camera,
-            int color) {
+            int color,
+            float modelGeometryDivisor) {
         if (!hasModelGeometry(model)) {
             drawPrismWireframe(buildBoxPrism(box), pixels, width, height, camera, color);
             return;
         }
 
         Vec3[] transformed = new Vec3[model.getVertices().size()];
-        ModelAnchor anchor = modelAnchor(model);
+        ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             TrackModelVertex vertex = model.getVertices().get(i);
-            transformed[i] = transformModelVertex(model, box, vertex, anchor);
+            transformed[i] = transformModelVertex(model, box, vertex, anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -1860,10 +1892,16 @@ public final class SoftwareMapRenderer implements MapRenderer {
         }
     }
 
-    private Vec3 transformModelVertex(TrackModel model, TrackBox box, TrackModelVertex vertex, ModelAnchor anchor) {
-        float localX = vertex.x() / 64.0f - anchor.offsetX();
-        float localY = vertex.y() / 64.0f - anchor.offsetY();
-        float localZ = (vertex.z() / 64.0f) * 0.75f - anchor.offsetZ();
+    private Vec3 transformModelVertex(
+            TrackModel model,
+            TrackBox box,
+            TrackModelVertex vertex,
+            ModelAnchor anchor,
+            float geometryDivisor) {
+        float d = geometryDivisor;
+        float localX = vertex.x() / d - anchor.offsetX();
+        float localY = vertex.y() / d - anchor.offsetY();
+        float localZ = (vertex.z() / d) * 0.75f - anchor.offsetZ();
 
         Vec3 rotated = rotateY(
                 rotateX(
@@ -1872,23 +1910,24 @@ public final class SoftwareMapRenderer implements MapRenderer {
                 -box.getPhi());
 
         float worldZ = (float) ((box.getPosition()[2] + (box.getzFraction() / 256.0f)) * ALTITUDE_SCALE)
-                + (model.getBaseZ() / 64.0f) * 0.75f;
+                + (model.getBaseZ() / d) * 0.75f;
         return rotated.add(new Vec3(box.getPosition()[0], box.getPosition()[1], worldZ));
     }
 
-    private ModelAnchor modelAnchor(TrackModel model) {
+    private ModelAnchor modelAnchor(TrackModel model, float geometryDivisor) {
         if (model.getVertices().isEmpty()) {
             return new ModelAnchor(0.0f, 0.0f, 0.0f);
         }
+        float d = geometryDivisor;
         float minX = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY;
         float minY = Float.POSITIVE_INFINITY;
         float maxY = Float.NEGATIVE_INFINITY;
         float minZ = Float.POSITIVE_INFINITY;
         for (TrackModelVertex vertex : model.getVertices()) {
-            float x = vertex.x() / 64.0f;
-            float y = vertex.y() / 64.0f;
-            float z = (vertex.z() / 64.0f) * 0.75f;
+            float x = vertex.x() / d;
+            float y = vertex.y() / d;
+            float z = (vertex.z() / d) * 0.75f;
             minX = Math.min(minX, x);
             maxX = Math.max(maxX, x);
             minY = Math.min(minY, y);
@@ -1898,11 +1937,20 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return new ModelAnchor((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, minZ);
     }
 
-    private Vec3 transformBackdropVertex(PerspectiveCamera camera, TrackModelVertex vertex) {
+    private Vec3 transformBackdropVertex(PerspectiveCamera camera, TrackModelVertex vertex, float geometryDivisor) {
+        float d = geometryDivisor;
         return camera.position().add(new Vec3(
-                vertex.x() / 64.0f,
-                vertex.y() / 64.0f,
-                vertex.z() / 64.0f));
+                vertex.x() / d,
+                vertex.y() / d,
+                vertex.z() / d));
+    }
+
+    private static float modelVertexGeometryDivisor(TrackDocument document) {
+        TrackOrigin o = document.getTrackOrigin();
+        if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3 || o == TrackOrigin.HELLBENDER) {
+            return FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR;
+        }
+        return LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR;
     }
 
     private void fillPrism(
@@ -2182,7 +2230,13 @@ public final class SoftwareMapRenderer implements MapRenderer {
         Map<String, TrackModel> result = new HashMap<>();
         for (TrackModel model : models) {
             if (model.getName() != null && !model.getName().isBlank()) {
-                result.put(normalizeName(model.getName()), model);
+                String key = normalizeName(model.getName());
+                TrackModel existing = result.get(key);
+                if (existing == null) {
+                    result.put(key, model);
+                } else if (!hasModelGeometry(existing) && hasModelGeometry(model)) {
+                    result.put(key, model);
+                }
             }
         }
         return result;
@@ -2960,9 +3014,14 @@ public final class SoftwareMapRenderer implements MapRenderer {
             return null;
         }
         TextureCoordinate[] coordinates = new TextureCoordinate[u.length];
-        float scale = texture != null && texture.getWidth() == 64 ? 0.25f : 1.0f;
+        float tw = texture != null ? texture.getWidth() : 256;
+        float th = texture != null ? texture.getHeight() : 256;
+        float legacyTexelBias = texture != null && texture.getWidth() == 64 ? 0.25f : 1.0f;
+        float inv = 1.0f / TrackModelBinDecoder.BIN_TEXTURE_UV_SCALE;
         for (int i = 0; i < u.length; i++) {
-            coordinates[i] = new TextureCoordinate(u[i] * scale, v[i] * scale);
+            float uPx = u[i] * inv * tw * legacyTexelBias;
+            float vPx = v[i] * inv * th * legacyTexelBias;
+            coordinates[i] = new TextureCoordinate(uPx, vPx);
         }
         return coordinates;
     }
