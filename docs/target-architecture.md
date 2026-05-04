@@ -23,7 +23,8 @@
 - `com.mtm2.jtraxx.io.pod`
   - POD archive container read/write/list/resolve only
 - `com.mtm2.jtraxx.io.podtrack`
-  - POD track orchestration, track selection, and cross-resource loading
+  - POD track orchestration, track selection/catalog parsing, embedded Traxx-in-SIT loading,
+    Terminal-Reality POD track loading, and cross-resource loading
 - `com.mtm2.jtraxx.io.bin`
   - Terminal-Reality BIN model decoding
 - `com.mtm2.jtraxx.io.def`
@@ -45,14 +46,21 @@ Completed modularization checkpoints:
 - domain track data classes have been extracted from `TrackDocument` into top-level domain types
 - `TexturePaletteRemapper` lives in `domain.track`
 - `SitTrackOriginDetector` lives in `io.sit`
-- POD track semantics (`PodTrackLoader`, `PodTrackExporter`, flight POD origin detection) live in `io.podtrack`
+- POD track semantics (`PodTrackLoader`, `PodTrackExporter`, track choice cataloging,
+  embedded TXX-in-SIT loading, Terminal-Reality POD loading, and flight POD origin detection)
+  live in `io.podtrack`
 - Terminal-Reality file-family loaders live in `io.bin`, `io.def`, `io.lvl`, `io.raw`, `io.tex`, `io.trk`, and `io.tty`
+- synthetic regression tests cover terrain blobs, palette remapping, SIT origin detection,
+  tunnel parser behavior, POD track choice parsing, and minimal TXX round trips
 - `JTraxxMainWindow` uses app/editor services for file operations and edit helpers instead of direct file-family writers/loaders
-- `SoftwareMapRenderer` delegates color math, texture palette/cache/sampling, and primitive rasterization to package-private renderer helpers
+- `SoftwareMapRenderer` delegates color math, texture palette/cache/sampling, terrain color sampling,
+  top-down and perspective terrain drawing/cache state, model/backdrop/object drawing, race/course/truck/box
+  overlays, ground-box drawing/fill, primitive rasterization, and shared render geometry to package-private renderer helpers
 - JUnit architecture tests enforce the key package-boundary rules
 
-The largest remaining extraction targets are `JTraxxMainWindow`, `PodTrackLoader`, and
-`SoftwareMapRenderer`; behavior-preserving refactors should keep moving responsibilities into the packages above.
+The largest remaining extraction targets are `JTraxxMainWindow`, synthetic file-format regression
+coverage, and any residual POD/renderer orchestration that can still move behind package-private
+helpers without changing behavior.
 
 ## Architectural Rules
 
@@ -70,7 +78,7 @@ The largest remaining extraction targets are `JTraxxMainWindow`, `PodTrackLoader
 ## Migration Sequence
 
 1. continue file-format parity tests for each dedicated `io.*` package
-2. keep extracting renderer helpers from `SoftwareMapRenderer` while preserving `MapRenderer` as the public contract
-3. move remaining desktop workflows into `app` and `editor` services
-4. shrink `JTraxxMainWindow` toward Swing orchestration only
+2. move remaining desktop workflows into `app` and `editor` services
+3. shrink `JTraxxMainWindow` toward Swing orchestration only
+4. continue small POD/renderer orchestration extractions when they reveal isolated helpers
 5. expand synthetic regression coverage before large behavior-sensitive extractions
