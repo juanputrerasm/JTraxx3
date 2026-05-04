@@ -1,9 +1,10 @@
 package com.mtm2.jtraxx.app;
 
+import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.io.pod.PodArchiveTool;
 import com.mtm2.jtraxx.io.pod.PodAssetExtractor;
-import com.mtm2.jtraxx.io.pod.PodTrackExporter;
+import com.mtm2.jtraxx.io.podtrack.PodTrackExporter;
 import com.mtm2.jtraxx.io.txp.TexturePattern;
 import com.mtm2.jtraxx.io.txp.TexturePatternFile;
 import com.mtm2.jtraxx.io.txp.TexturePatternFileCodec;
@@ -11,7 +12,7 @@ import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
-import com.mtm2.jtraxx.ui.JTraxxMainWindow;
+import com.mtm2.jtraxx.ui.window.JTraxxMainWindow;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -119,8 +120,8 @@ public final class JTraxxApplication {
 
     private static void printUsage() {
         System.out.println("""
-                JTraxx - a tool for viewing and analyzing Monster Truck Madness 2 tracks
-                By Kmaster, inspired on the work of GuitarBill and RBIII.
+                JTraxx - a tool for viewing and analyzing TRI tracks/levels/maps
+                By Kmaster, based on the work of GuitarBill and RBIII.
                 
                 Usage: java -jar jtraxx.jar [--ui [track.pod|track.txx]]
                        java -jar jtraxx.jar <track.pod|track.txx> [options]
@@ -156,7 +157,7 @@ public final class JTraxxApplication {
     }
 
     private static String renderSummary(TrackDocument document, Path renderOutput) {
-        long decodedModels = document.getModels().stream().filter(TrackDocument.TrackModel::isGeometryDecoded).count();
+        long decodedModels = document.getModels().stream().filter(TrackModel::isGeometryDecoded).count();
         long populatedTrucks = document.getTrucks().stream()
                 .filter(truck -> truck.getName() != null && !truck.getName().isBlank())
                 .count();
@@ -470,3 +471,5 @@ public final class JTraxxApplication {
         return value;
     }
 }
+
+

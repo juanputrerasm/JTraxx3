@@ -1,15 +1,16 @@
 package com.mtm2.jtraxx.io.sit;
 
+import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
-import com.mtm2.jtraxx.io.SitTrackOriginDetector;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackGroundBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
+import com.mtm2.jtraxx.io.sit.SitTrackOriginDetector;
+import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackCourse;
+import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
+import com.mtm2.jtraxx.domain.track.TrackGroundBox;
+import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -136,7 +137,7 @@ public final class TrackEdSitLoader {
             Path ltePath = resolveCaseTolerant(root.resolve("DATA"), lteFile);
             document.getTerrain().setLteName(lteFile);
             document.getTerrain().setLteData(trimPayload(Files.readAllBytes(ltePath), TERRAIN_SIZE * 7, "LTE", ltePath));
-            TrackDocument.TrackTerrain.applyBlobInference(
+            TrackTerrain.applyBlobInference(
                     document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
 
             document.setSunVector(parseIntegerTriplet(readLine(lvl), document.getSunVector()));
@@ -624,3 +625,5 @@ public final class TrackEdSitLoader {
         void accept(byte[] data) throws IOException;
     }
 }
+
+

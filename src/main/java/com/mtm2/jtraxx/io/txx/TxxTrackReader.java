@@ -1,21 +1,22 @@
 package com.mtm2.jtraxx.io.txx;
 
+import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
-import com.mtm2.jtraxx.domain.track.TrackDocument.AnimatedTexture;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackGroundBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackModel;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackSound;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
+import com.mtm2.jtraxx.domain.track.AnimatedTexture;
+import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackCourse;
+import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
+import com.mtm2.jtraxx.domain.track.TrackGroundBox;
+import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackSound;
+import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
 import com.mtm2.jtraxx.domain.track.TrackModelPolygon;
-import com.mtm2.jtraxx.io.TexturePaletteRemapper;
-import com.mtm2.jtraxx.io.pod.TrackModelBinDecoder;
+import com.mtm2.jtraxx.domain.track.TexturePaletteRemapper;
+import com.mtm2.jtraxx.io.bin.TrackModelBinDecoder;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -280,7 +281,7 @@ public final class TxxTrackReader {
         document.getTerrain().setRawData((flags & TERRAIN_FLAG_RAW) != 0 ? raw : null);
         document.getTerrain().setClrData((flags & TERRAIN_FLAG_CLR) != 0 ? clr : null);
         document.getTerrain().setLteData((flags & TERRAIN_FLAG_LTE) != 0 ? lte : null);
-        TrackDocument.TrackTerrain.applyBlobInference(
+        TrackTerrain.applyBlobInference(
                 document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
     }
 
@@ -590,3 +591,5 @@ public final class TxxTrackReader {
         return start + Math.round((index / (float) (total - 1)) * (end - start));
     }
 }
+
+

@@ -5,7 +5,7 @@
 
   <groupId>com.mtm2</groupId>
   <artifactId>jtraxx</artifactId>
-  <version>0.6.1</version>
+  <version>0.6.5</version>
   <name>JTraxx</name>
   <description>MTM2 map editor</description>
 
@@ -14,7 +14,17 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <main.class>com.mtm2.jtraxx.app.JTraxxApplication</main.class>
     <native.maven.plugin.version>0.11.5</native.maven.plugin.version>
+    <junit.jupiter.version>5.12.2</junit.jupiter.version>
   </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.jupiter.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
 
   <build>
     <pluginManagement>
@@ -31,6 +41,11 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-jar-plugin</artifactId>
           <version>3.4.2</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.5.4</version>
         </plugin>
       </plugins>
     </pluginManagement>

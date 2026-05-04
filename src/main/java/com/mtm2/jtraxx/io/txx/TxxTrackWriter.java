@@ -1,15 +1,15 @@
 package com.mtm2.jtraxx.io.txx;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
-import com.mtm2.jtraxx.domain.track.TrackDocument.AnimatedTexture;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourse;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackCourseSegment;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackGroundBox;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackModel;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackSound;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTexture;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackTruck;
+import com.mtm2.jtraxx.domain.track.AnimatedTexture;
+import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackCourse;
+import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
+import com.mtm2.jtraxx.domain.track.TrackGroundBox;
+import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackSound;
+import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.domain.track.TrackTruck;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -314,3 +314,4 @@ public final class TxxTrackWriter {
         return -1;
     }
 }
+

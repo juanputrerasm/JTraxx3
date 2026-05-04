@@ -5,26 +5,54 @@
 ## Package Layout
 
 - `com.mtm2.jtraxx.app`
-  - bootstrap, menus, lifecycle, and top-level composition
+  - bootstrap, lifecycle, CLI entry points, track-import registry, and UI-facing file services
 - `com.mtm2.jtraxx.ui`
-  - windows, dialogs, toolbars, panels, and future presentation adapters
+  - Swing presentation root, split by role:
+    - `ui.window` for the desktop shell
+    - `ui.dialog` for one-dialog-per-file classes
+    - `ui.panel` for reusable Swing panels and image helpers
+    - `ui.action` for menu, toolbar, keyboard, and context-menu action groups
+    - `ui.controller` for future UI-to-editor coordinators
 - `com.mtm2.jtraxx.editor`
-  - document state, edit modes, selections, commands, undo, and clipboard logic
+  - document state, edit modes, selections, commands, undo, clipboard logic, and Swing-free edit services
 - `com.mtm2.jtraxx.domain.track`
-  - track, terrain, texture, model, box, ground box, course, truck, sound,
-    animated texture, and palette concepts
+  - track aggregate plus top-level terrain, texture, model, box, ground box, course,
+    truck, sound, animated texture, palette, arena, tunnel-link, and palette-remapping concepts
 - `com.mtm2.jtraxx.io.txx`
   - Traxx working-file format support
 - `com.mtm2.jtraxx.io.pod`
-  - POD container read/write
+  - POD archive container read/write/list/resolve only
+- `com.mtm2.jtraxx.io.podtrack`
+  - POD track orchestration, track selection, and cross-resource loading
+- `com.mtm2.jtraxx.io.bin`
+  - Terminal-Reality BIN model decoding
+- `com.mtm2.jtraxx.io.def`
+  - Terminal-Reality DEF object placement loading
+- `com.mtm2.jtraxx.io.sit`
+  - TrackEd SIT loading, origin detection, and POD-embedded SIT metadata parsing
+- `com.mtm2.jtraxx.io.lvl`, `io.raw`, `io.tex`, `io.tty`, `io.trk`, `io.txp`
+  - dedicated homes for each remaining legacy file family
 - `com.mtm2.jtraxx.render.api`
   - stable renderer contracts and scene abstractions
 - `com.mtm2.jtraxx.render.software`
-  - pure Java software rendering backend
+  - pure Java software rendering backend; keep renderer orchestration separate from
+    package-private helpers for color math, texture sampling/cache, rasterization, and scene drawing
 - `com.mtm2.jtraxx.prefs`
   - portable preferences replacing Win32 registry storage
 
-Additional `io.*` or `math` subpackages may be introduced as migration work expands.
+Completed modularization checkpoints:
+
+- domain track data classes have been extracted from `TrackDocument` into top-level domain types
+- `TexturePaletteRemapper` lives in `domain.track`
+- `SitTrackOriginDetector` lives in `io.sit`
+- POD track semantics (`PodTrackLoader`, `PodTrackExporter`, flight POD origin detection) live in `io.podtrack`
+- Terminal-Reality file-family loaders live in `io.bin`, `io.def`, `io.lvl`, `io.raw`, `io.tex`, `io.trk`, and `io.tty`
+- `JTraxxMainWindow` uses app/editor services for file operations and edit helpers instead of direct file-family writers/loaders
+- `SoftwareMapRenderer` delegates color math, texture palette/cache/sampling, and primitive rasterization to package-private renderer helpers
+- JUnit architecture tests enforce the key package-boundary rules
+
+The largest remaining extraction targets are `JTraxxMainWindow`, `PodTrackLoader`, and
+`SoftwareMapRenderer`; behavior-preserving refactors should keep moving responsibilities into the packages above.
 
 ## Architectural Rules
 
@@ -33,12 +61,16 @@ Additional `io.*` or `math` subpackages may be introduced as migration work expa
 3. `render.api` defines contracts consumed by `editor` and implemented by
    `render.software`.
 4. `render.software` may depend on `render.api` and `domain.track` (and future shared `math` if split out).
-5. `ui` should talk to `editor` services, not directly to file parsers.
+5. `ui` should talk to `editor` services for edits and `app` services for loading, saving, export,
+   and extraction, not directly to file parsers or file-family writers.
 6. preferences must be portable and file or platform neutral.
+7. `io.pod` should stay archive-focused; track semantics belong in `io.podtrack` or the file-family packages.
+8. Keep architecture tests in sync with these rules whenever package boundaries move.
 
 ## Migration Sequence
 
-1. establish domain and file-format parity
-2. stand up pure Java render contracts and the software renderer
-3. move editor workflows into Java services
-4. rebuild the desktop UI on top of those services
+1. continue file-format parity tests for each dedicated `io.*` package
+2. keep extracting renderer helpers from `SoftwareMapRenderer` while preserving `MapRenderer` as the public contract
+3. move remaining desktop workflows into `app` and `editor` services
+4. shrink `JTraxxMainWindow` toward Swing orchestration only
+5. expand synthetic regression coverage before large behavior-sensitive extractions
