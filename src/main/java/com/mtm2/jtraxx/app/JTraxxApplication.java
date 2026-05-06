@@ -12,6 +12,7 @@ import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
+import com.mtm2.jtraxx.ui.TrackRaceTypeUi;
 import com.mtm2.jtraxx.ui.window.JTraxxMainWindow;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -169,7 +170,7 @@ public final class JTraxxApplication {
                 .append(" / ")
                 .append(document.getLocaleName())
                 .append(System.lineSeparator());
-        summary.append("Type: ").append(document.getTrackType())
+        summary.append("Type: ").append(TrackRaceTypeUi.displayName(document))
                 .append(", boxes=")
                 .append(document.getBoxes().size())
                 .append(", primaryCourseSegments=")

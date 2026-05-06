@@ -1,6 +1,7 @@
 package com.mtm2.jtraxx.ui.dialog;
 
 import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
@@ -26,7 +27,7 @@ public final class ObjectPropertiesDialog extends JDialog {
     private final TrackBox original;
     private boolean applied;
 
-    private final JComboBox<String> typeCombo = new JComboBox<>(new String[] { "Default", "Checkpoint", "Scenery" });
+    private final JComboBox<String> typeCombo = new JComboBox<>(TrackBoxObjectType.comboLabels());
     private final JTextField modelField = new JTextField();
     private final JSpinner xSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 16384, 1));
     private final JSpinner ySpinner = new JSpinner(new SpinnerNumberModel(0, 0, 16384, 1));
@@ -154,7 +155,8 @@ public final class ObjectPropertiesDialog extends JDialog {
     }
 
     private void loadFromBox() {
-        typeCombo.setSelectedIndex(Math.max(0, Math.min(typeCombo.getItemCount() - 1, box.getType())));
+        int comboIdx = TrackBoxObjectType.storedTypeToComboIndex(box.getType());
+        typeCombo.setSelectedIndex(Math.max(0, Math.min(typeCombo.getItemCount() - 1, comboIdx)));
         modelField.setText(Objects.toString(box.getModelName(), ""));
         int[] position = box.getPosition();
         xSpinner.setValue(position.length > 0 ? position[0] : 0);
@@ -177,7 +179,7 @@ public final class ObjectPropertiesDialog extends JDialog {
     }
 
     private void applyToBox() {
-        box.setType(typeCombo.getSelectedIndex());
+        box.setType(TrackBoxObjectType.comboIndexToStoredType(typeCombo.getSelectedIndex()));
         box.setModelName(blankToNull(modelField.getText()));
         box.setPosition(new int[] {
             ((Number) xSpinner.getValue()).intValue(),

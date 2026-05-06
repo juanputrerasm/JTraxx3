@@ -2,6 +2,7 @@ package com.mtm2.jtraxx.render.software;
 
 import com.mtm2.jtraxx.domain.track.RaceTrackSurface;
 import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
@@ -84,7 +85,9 @@ final class SoftwareOverlayRenderer {
         for (int i = 0; i < boxes.size(); i++) {
             TrackBox box = boxes.get(i);
             int[] position = box.getPosition();
-            int color = i == selectedBoxIndex ? MODEL_WIREFRAME_SELECTED : (box.getType() == 99 ? 0xFFFFA500 : BOX_COLOR);
+            int color = i == selectedBoxIndex
+                    ? MODEL_WIREFRAME_SELECTED
+                    : (box.getType() == TrackBoxObjectType.TYPE_RAMP ? 0xFFFFFF00 : BOX_COLOR);
             int px = projection.worldToPixelX(position[0]);
             int py = projection.worldToPixelY(position[1]);
             drawDisc(pixels, width, height, px, py, 2, color);

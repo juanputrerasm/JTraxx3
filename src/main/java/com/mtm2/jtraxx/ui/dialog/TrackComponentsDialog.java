@@ -3,8 +3,10 @@ package com.mtm2.jtraxx.ui.dialog;
 import com.mtm2.jtraxx.ui.panel.UiImageSupport;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
+import com.mtm2.jtraxx.ui.TrackRaceTypeUi;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -51,9 +53,14 @@ public final class TrackComponentsDialog extends JDialog {
     private final JSpinner waterLevelSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 255, 1));
     private final JSpinner soundThemeSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 9999, 1));
     private final JComboBox<String> backdropCombo;
-    private final JRadioButton circuitButton = new JRadioButton("Circuit");
-    private final JRadioButton rallyButton = new JRadioButton("Rally");
-    private final JRadioButton rumbleButton = new JRadioButton("Rumble");
+    private final JLabel cprRaceTypeLabel = new JLabel("CPR Racetrack");
+    private final JPanel typeRadiosPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+    private final JRadioButton unknownButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.UNKNOWN));
+    private final JRadioButton dragButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.DRAG));
+    private final JRadioButton circuitButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.CIRCUIT));
+    private final JRadioButton rallyButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.RALLY));
+    private final JRadioButton rumbleButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.RUMBLE));
+    private final ButtonGroup typeButtonGroup = new ButtonGroup();
     private final JLabel smallPreviewLabel = new JLabel("No image", JLabel.CENTER);
     private final JLabel largePreviewLabel = new JLabel("No image", JLabel.CENTER);
     private final JLabel musicStatusLabel = new JLabel();
@@ -68,6 +75,16 @@ public final class TrackComponentsDialog extends JDialog {
             setIconImage(appIcon);
         }
         this.backdropCombo = new JComboBox<>(collectBackdropNames(document));
+        typeButtonGroup.add(unknownButton);
+        typeButtonGroup.add(dragButton);
+        typeButtonGroup.add(circuitButton);
+        typeButtonGroup.add(rallyButton);
+        typeButtonGroup.add(rumbleButton);
+        typeRadiosPanel.add(unknownButton);
+        typeRadiosPanel.add(dragButton);
+        typeRadiosPanel.add(circuitButton);
+        typeRadiosPanel.add(rallyButton);
+        typeRadiosPanel.add(rumbleButton);
         buildUi();
         loadFromDocument();
         pack();
@@ -216,13 +233,8 @@ public final class TrackComponentsDialog extends JDialog {
 
     private JPanel buildTypePanel() {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        ButtonGroup group = new ButtonGroup();
-        group.add(circuitButton);
-        group.add(rallyButton);
-        group.add(rumbleButton);
-        panel.add(circuitButton);
-        panel.add(rallyButton);
-        panel.add(rumbleButton);
+        panel.add(cprRaceTypeLabel);
+        panel.add(typeRadiosPanel);
         return panel;
     }
 
@@ -239,10 +251,20 @@ public final class TrackComponentsDialog extends JDialog {
         musicStatusLabel.setText(document.getMusicData() != null && document.getMusicData().length > 0 ? "Embedded" : "None");
         String backdropName = document.getBackdrop() != null ? document.getBackdrop().getName() : NO_BACKDROP;
         backdropCombo.setSelectedItem(backdropName != null ? backdropName : NO_BACKDROP);
-        switch (document.getTrackType()) {
-            case CIRCUIT -> circuitButton.setSelected(true);
-            case RALLY -> rallyButton.setSelected(true);
-            case RUMBLE -> rumbleButton.setSelected(true);
+        TrackOrigin origin = document.getTrackOrigin();
+        boolean cpr = origin == TrackOrigin.CPR;
+        cprRaceTypeLabel.setVisible(cpr);
+        typeRadiosPanel.setVisible(!cpr);
+        if (!cpr) {
+            boolean mtm1 = origin == TrackOrigin.MTM1;
+            rumbleButton.setVisible(!mtm1 || document.getTrackType() == TrackType.RUMBLE);
+            switch (document.getTrackType()) {
+                case UNKNOWN -> unknownButton.setSelected(true);
+                case DRAG -> dragButton.setSelected(true);
+                case CIRCUIT -> circuitButton.setSelected(true);
+                case RALLY -> rallyButton.setSelected(true);
+                case RUMBLE -> rumbleButton.setSelected(true);
+            }
         }
     }
 
@@ -284,7 +306,9 @@ public final class TrackComponentsDialog extends JDialog {
         document.setAmbientSound(((Number) soundThemeSpinner.getValue()).intValue());
         document.setSmallBitmap(smallBitmap);
         document.setLargeBitmap(largeBitmap);
-        document.setTrackType(selectedType());
+        if (document.getTrackOrigin() != TrackOrigin.CPR) {
+            document.setTrackType(selectedType());
+        }
 
         TrackModel previousBackdrop = document.getBackdrop();
         if (previousBackdrop != null) {
@@ -306,6 +330,12 @@ public final class TrackComponentsDialog extends JDialog {
     }
 
     private TrackType selectedType() {
+        if (unknownButton.isSelected()) {
+            return TrackType.UNKNOWN;
+        }
+        if (dragButton.isSelected()) {
+            return TrackType.DRAG;
+        }
         if (rallyButton.isSelected()) {
             return TrackType.RALLY;
         }

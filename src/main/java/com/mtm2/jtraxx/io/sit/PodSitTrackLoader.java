@@ -4,6 +4,7 @@ import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
@@ -300,7 +301,7 @@ public final class PodSitTrackLoader {
             }
 
             if (ramps) {
-                box.setType(99);
+                box.setType(TrackBoxObjectType.TYPE_RAMP);
             } else {
                 int typeFlagsLabel = indexOfLine(lines, "!type,flags", cursor);
                 if (typeFlagsLabel >= 0 && typeFlagsLabel + 1 < lines.size()) {

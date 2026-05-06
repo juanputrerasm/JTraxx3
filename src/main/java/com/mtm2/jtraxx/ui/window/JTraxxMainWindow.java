@@ -17,6 +17,7 @@ import com.mtm2.jtraxx.app.TrackFileService.ExtractionResult;
 import com.mtm2.jtraxx.app.TrackFileService.PodTrackChoice;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.app.TrackViewSupport;
+import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.editor.ClipboardService;
 import com.mtm2.jtraxx.editor.CourseEditService;
@@ -34,6 +35,7 @@ import com.mtm2.jtraxx.ui.dialog.RandomTerrainDialog;
 import com.mtm2.jtraxx.ui.dialog.TextureViewerDialog;
 import com.mtm2.jtraxx.ui.dialog.TrackComponentsDialog;
 import com.mtm2.jtraxx.ui.dialog.WeatherMaskDialog;
+import com.mtm2.jtraxx.ui.TrackRaceTypeUi;
 import com.mtm2.jtraxx.ui.panel.MainStatusBarPanel;
 import com.mtm2.jtraxx.ui.panel.MapAreaPanel;
 import com.mtm2.jtraxx.ui.panel.RenderViewportPanel;
@@ -78,6 +80,7 @@ import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.JComboBox;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -1568,11 +1571,7 @@ public final class JTraxxMainWindow extends JFrame {
     private String buildTrackSummaryText() {
         TrackDocument d = currentDocument;
         String location = currentSource != null ? currentSource.toAbsolutePath().normalize().toString() : "(not saved to disk)";
-        String type = switch (d.getTrackType()) {
-            case CIRCUIT -> "Circuit";
-            case RALLY -> "Rally";
-            case RUMBLE -> "Rumble";
-        };
+        String type = TrackRaceTypeUi.displayName(d);
         byte[] music = d.getMusicData();
         String musicLine = music == null || music.length == 0
                 ? "Music: none embedded in track file"
@@ -2458,11 +2457,7 @@ public final class JTraxxMainWindow extends JFrame {
             case HELLBENDER -> "Hellbender";
             case UNKNOWN -> "Unknown";
         };
-        String type = switch (currentDocument.getTrackType()) {
-            case CIRCUIT -> "Circuit";
-            case RALLY -> "Rally";
-            case RUMBLE -> "Rumble";
-        };
+        String type = TrackRaceTypeUi.displayName(currentDocument);
         trackLabel.setText(trackName + " (" + type + ")");
         countsLabel.setText("");
         setTitle(trackName + " (" + origin + ") - JTraxx");
@@ -4629,7 +4624,8 @@ public final class JTraxxMainWindow extends JFrame {
                     "box:" + i,
                     "Model",
                     emptyBox ? "Box #" + i : modelName,
-                    "Type " + box.getType() + ", " + formatPosition(box.getPosition()),
+                    TrackBoxObjectType.label(box.getType()) + " (" + box.getType() + "), "
+                            + formatPosition(box.getPosition()),
                     new int[] { box.getPosition()[0], box.getPosition()[1], box.getPosition()[2] },
                     box));
         }
@@ -4796,7 +4792,9 @@ public final class JTraxxMainWindow extends JFrame {
         JSpinner lengthSpinner = integerSpinner(box.getLength(), 1, 4096, 1);
         JSpinner widthSpinner = integerSpinner(box.getWidth(), 1, 4096, 1);
         JSpinner heightSpinner = integerSpinner(box.getHeight(), 1, 4096, 1);
-        JSpinner typeSpinner = integerSpinner(box.getType(), 0, 4096, 1);
+        JComboBox<String> typeCombo = new JComboBox<>(TrackBoxObjectType.comboLabels());
+        typeCombo.setSelectedIndex(
+                Math.max(0, Math.min(typeCombo.getItemCount() - 1, TrackBoxObjectType.storedTypeToComboIndex(box.getType()))));
         JSpinner thetaSpinner = doubleSpinner(box.getTheta(), -360.0, 360.0, 1.0);
         JSpinner phiSpinner = doubleSpinner(box.getPhi(), -360.0, 360.0, 1.0);
         JSpinner psiSpinner = doubleSpinner(box.getPsi(), -360.0, 360.0, 1.0);
@@ -4808,7 +4806,7 @@ public final class JTraxxMainWindow extends JFrame {
         addFormRow(form, "Length", lengthSpinner);
         addFormRow(form, "Width", widthSpinner);
         addFormRow(form, "Height", heightSpinner);
-        addFormRow(form, "Type", typeSpinner);
+        addFormRow(form, "Type", typeCombo);
         addFormRow(form, "Theta", thetaSpinner);
         addFormRow(form, "Phi", phiSpinner);
         addFormRow(form, "Psi", psiSpinner);
@@ -4825,7 +4823,7 @@ public final class JTraxxMainWindow extends JFrame {
             box.setLength(((Number) lengthSpinner.getValue()).intValue());
             box.setWidth(((Number) widthSpinner.getValue()).intValue());
             box.setHeight(((Number) heightSpinner.getValue()).intValue());
-            box.setType(((Number) typeSpinner.getValue()).intValue());
+            box.setType(TrackBoxObjectType.comboIndexToStoredType(typeCombo.getSelectedIndex()));
             box.setTheta(((Number) thetaSpinner.getValue()).floatValue());
             box.setPhi(((Number) phiSpinner.getValue()).floatValue());
             box.setPsi(((Number) psiSpinner.getValue()).floatValue());

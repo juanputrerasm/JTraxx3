@@ -7,6 +7,7 @@ public final class TrackModel {
     private String name;
     private byte[] data;
     private int baseZ;
+    private int magnifyPower = 65536;
     private String format = "UNKNOWN";
     private boolean geometryDecoded;
     private String animatedTexturesSpec;
@@ -39,6 +40,18 @@ public final class TrackModel {
 
     public void setBaseZ(int baseZ) {
         this.baseZ = baseZ;
+    }
+
+    public int getMagnifyPower() {
+        return magnifyPower;
+    }
+
+    public void setMagnifyPower(int magnifyPower) {
+        this.magnifyPower = magnifyPower;
+    }
+
+    public float getMagnifyScale() {
+        return magnifyPower / 65536.0f;
     }
 
     public String getFormat() {

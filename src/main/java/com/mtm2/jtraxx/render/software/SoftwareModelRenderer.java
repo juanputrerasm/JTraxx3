@@ -3,6 +3,7 @@ package com.mtm2.jtraxx.render.software;
 import static com.mtm2.jtraxx.render.software.SoftwareColorMath.modulateColor;
 
 import com.mtm2.jtraxx.domain.track.TrackBox;
+import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackModel;
@@ -18,7 +19,8 @@ import java.util.Map;
 
 final class SoftwareModelRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
-    private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 128.0f;
+    // HB experiment A: match TV/F3 geometry divisor without changing object placement inputs.
+    private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 256.0f;
     private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 256.0f;
     private static final float LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR = 64.0f;
     private static final int MODEL_FILL = 0xFF444444;
@@ -29,6 +31,36 @@ final class SoftwareModelRenderer {
     private static final int DEFAULT_BOX_BOTTOM = 0xFF3F0A80;
     private static final int DEFAULT_BOX_GRID = 0xFF9A4DFF;
     private static final int DEFAULT_BOX_GRID_SELECTED = 0xFFFFFF66;
+    private static final int RAMP_BOTTOM = 0xFF908A00;
+    private static final int RAMP_TOP = 0xFFE8E000;
+    private static final int RAMP_SIDE = 0xFFBFB200;
+    private static final int RAMP_WIREFRAME = 0xFFF0E040;
+    private static final int RAMP_WIREFRAME_SELECTED = 0xFFFFFF66;
+    /** Ramp triangles (vertex indices into {@link #buildBoxPrism}); matches {@code TraxxView.cpp} {@code ramppoly}. */
+    private static final int[][] RAMP_TRIS = {
+        {0, 2, 1},
+        {2, 0, 3},
+        {0, 5, 3},
+        {3, 5, 6},
+        {2, 3, 6},
+        {1, 5, 0},
+        {5, 1, 6},
+        {6, 1, 2},
+    };
+    private static final int[][] RAMP_EDGES = {
+        {0, 1},
+        {0, 2},
+        {0, 3},
+        {0, 5},
+        {1, 2},
+        {1, 5},
+        {1, 6},
+        {2, 3},
+        {2, 6},
+        {3, 5},
+        {3, 6},
+        {5, 6},
+    };
     private static final int MISSING_BIN_FILL = 0xFFAA00CC;
     private static final int MISSING_BIN_WIREFRAME = 0xFFFF88FF;
     private static final int VIEW_CULL_MARGIN = 48;
@@ -65,7 +97,7 @@ final class SoftwareModelRenderer {
         float modelGeometryDivisor = modelVertexGeometryDivisor(document);
         Vec3[] transformed = new Vec3[backdrop.getVertices().size()];
         for (int i = 0; i < backdrop.getVertices().size(); i++) {
-            transformed[i] = transformBackdropVertex(camera, backdrop.getVertices().get(i), modelGeometryDivisor);
+            transformed[i] = transformBackdropVertex(camera, backdrop, backdrop.getVertices().get(i), modelGeometryDivisor);
         }
         float[] backdropDepth = new float[width * height];
         Arrays.fill(backdropDepth, Float.POSITIVE_INFINITY);
@@ -127,11 +159,12 @@ final class SoftwareModelRenderer {
                 }
                 if (missingBin) {
                     fillPrism(buildBoxPrism(box), MISSING_BIN_FILL, pixels, depthBuffer, width, height, camera);
+                } else if (box.getType() == TrackBoxObjectType.TYPE_RAMP && isDefaultBox(model, box)) {
+                    fillRamp(buildBoxPrism(box), pixels, depthBuffer, width, height, camera);
                 } else if (isDefaultBox(model, box)) {
                     fillDefaultBox(buildBoxPrism(box), pixels, depthBuffer, width, height, camera);
                 } else {
-                    int fillColor = box.getType() == 99 ? 0xFF8B5A1E : MODEL_FILL;
-                    fillPrism(buildBoxPrism(box), fillColor, pixels, depthBuffer, width, height, camera);
+                    fillPrism(buildBoxPrism(box), MODEL_FILL, pixels, depthBuffer, width, height, camera);
                 }
             }
         }
@@ -163,14 +196,31 @@ final class SoftwareModelRenderer {
             }
             int wireColor = selected ? MODEL_WIREFRAME_SELECTED : MODEL_WIREFRAME;
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
-                drawModelBoxWireframe(model, box, pixels, width, height, camera, wireColor, modelGeometryDivisor);
+                drawModelBoxWireframe(
+                        document.getTrackOrigin(),
+                        model,
+                        box,
+                        pixels,
+                        width,
+                        height,
+                        camera,
+                        wireColor,
+                        modelGeometryDivisor);
             } else {
+                boolean ramp = box.getType() == TrackBoxObjectType.TYPE_RAMP && isDefaultBox(model, box);
                 int defaultColor = missingBin
                         ? MISSING_BIN_WIREFRAME
-                        : (isDefaultBox(model, box)
-                                ? (selected ? DEFAULT_BOX_GRID_SELECTED : DEFAULT_BOX_GRID)
-                                : wireColor);
-                drawPrismWireframe(buildBoxPrism(box), pixels, width, height, camera, defaultColor);
+                        : (ramp
+                                ? (selected ? RAMP_WIREFRAME_SELECTED : RAMP_WIREFRAME)
+                                : (isDefaultBox(model, box)
+                                        ? (selected ? DEFAULT_BOX_GRID_SELECTED : DEFAULT_BOX_GRID)
+                                        : wireColor));
+                Vec3[] hull = buildBoxPrism(box);
+                if (ramp) {
+                    drawRampWireframe(hull, pixels, width, height, camera, defaultColor);
+                } else {
+                    drawPrismWireframe(hull, pixels, width, height, camera, defaultColor);
+                }
                 if (selected && isDefaultBox(model, box) && viewport.showSelectionText()) {
                     drawWorldText(
                             pixels,
@@ -178,8 +228,8 @@ final class SoftwareModelRenderer {
                             height,
                             camera,
                             new Vec3(box.getPosition()[0], box.getPosition()[1], box.getPosition()[2] * ALTITUDE_SCALE),
-                            "BOX",
-                            DEFAULT_BOX_GRID);
+                            ramp ? "RAMP" : "BOX",
+                            ramp ? RAMP_WIREFRAME : DEFAULT_BOX_GRID);
                 }
             }
         }
@@ -213,7 +263,8 @@ final class SoftwareModelRenderer {
         Vec3[] transformed = new Vec3[model.getVertices().size()];
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
-            transformed[i] = transformModelVertex(model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
+            transformed[i] = transformModelVertex(
+                    trackOrigin, model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -295,6 +346,7 @@ final class SoftwareModelRenderer {
     }
 
     private void drawModelBoxWireframe(
+            TrackOrigin trackOrigin,
             TrackModel model,
             TrackBox box,
             int[] pixels,
@@ -312,7 +364,7 @@ final class SoftwareModelRenderer {
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             TrackModelVertex vertex = model.getVertices().get(i);
-            transformed[i] = transformModelVertex(model, box, vertex, anchor, modelGeometryDivisor);
+            transformed[i] = transformModelVertex(trackOrigin, model, box, vertex, anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -331,15 +383,17 @@ final class SoftwareModelRenderer {
     }
 
     private Vec3 transformModelVertex(
+            TrackOrigin trackOrigin,
             TrackModel model,
             TrackBox box,
             TrackModelVertex vertex,
             ModelAnchor anchor,
             float geometryDivisor) {
         float d = geometryDivisor;
-        float localX = vertex.x() / d - anchor.offsetX();
-        float localY = vertex.y() / d - anchor.offsetY();
-        float localZ = (vertex.z() / d) * 0.75f - anchor.offsetZ();
+        float magnifyScale = model.getMagnifyScale();
+        float localX = (vertex.x() / d) * magnifyScale - anchor.offsetX();
+        float localY = (vertex.y() / d) * magnifyScale - anchor.offsetY();
+        float localZ = ((vertex.z() / d) * 0.75f) * magnifyScale - anchor.offsetZ();
 
         Vec3 rotated = rotateY(
                 rotateX(
@@ -347,8 +401,9 @@ final class SoftwareModelRenderer {
                         box.getTheta()),
                 -box.getPhi());
 
-        float worldZ = (float) ((box.getPosition()[2] + (box.getzFraction() / 256.0f)) * ALTITUDE_SCALE)
-                + (model.getBaseZ() / d) * 0.75f;
+        float worldZ = (float) ((box.getPosition()[2] + (box.getzFraction() / 256.0f)) * ALTITUDE_SCALE);
+        // HB experiment B: apply the same model baseZ correction path used by TV/F3.
+        worldZ += ((model.getBaseZ() / d) * 0.75f) * magnifyScale;
         return rotated.add(new Vec3(box.getPosition()[0], box.getPosition()[1], worldZ));
     }
 
@@ -357,15 +412,16 @@ final class SoftwareModelRenderer {
             return new ModelAnchor(0.0f, 0.0f, 0.0f);
         }
         float d = geometryDivisor;
+        float magnifyScale = model.getMagnifyScale();
         float minX = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY;
         float minY = Float.POSITIVE_INFINITY;
         float maxY = Float.NEGATIVE_INFINITY;
         float minZ = Float.POSITIVE_INFINITY;
         for (TrackModelVertex vertex : model.getVertices()) {
-            float x = vertex.x() / d;
-            float y = vertex.y() / d;
-            float z = (vertex.z() / d) * 0.75f;
+            float x = (vertex.x() / d) * magnifyScale;
+            float y = (vertex.y() / d) * magnifyScale;
+            float z = ((vertex.z() / d) * 0.75f) * magnifyScale;
             minX = Math.min(minX, x);
             maxX = Math.max(maxX, x);
             minY = Math.min(minY, y);
@@ -375,12 +431,14 @@ final class SoftwareModelRenderer {
         return new ModelAnchor((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, minZ);
     }
 
-    private Vec3 transformBackdropVertex(PerspectiveCamera camera, TrackModelVertex vertex, float geometryDivisor) {
+    private Vec3 transformBackdropVertex(
+            PerspectiveCamera camera, TrackModel model, TrackModelVertex vertex, float geometryDivisor) {
         float d = geometryDivisor;
+        float magnifyScale = model.getMagnifyScale();
         return camera.position().add(new Vec3(
-                vertex.x() / d,
-                vertex.y() / d,
-                vertex.z() / d));
+                (vertex.x() / d) * magnifyScale,
+                (vertex.y() / d) * magnifyScale,
+                (vertex.z() / d) * magnifyScale));
     }
 
     private static float modelVertexGeometryDivisor(TrackDocument document) {
@@ -392,6 +450,45 @@ final class SoftwareModelRenderer {
             return FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR;
         }
         return LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR;
+    }
+
+    private void fillRamp(
+            Vec3[] corners,
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            PerspectiveCamera camera) {
+        int[] colors = {
+            RAMP_BOTTOM,
+            RAMP_BOTTOM,
+            RAMP_TOP,
+            RAMP_TOP,
+            RAMP_SIDE,
+            RAMP_SIDE,
+            RAMP_SIDE,
+            RAMP_SIDE,
+        };
+        for (int i = 0; i < RAMP_TRIS.length; i++) {
+            int[] tri = RAMP_TRIS[i];
+            Vec3 a = corners[tri[0]];
+            Vec3 b = corners[tri[1]];
+            Vec3 c = corners[tri[2]];
+            int shaded = shadeFace(colors[i], a, b, c);
+            fillWorldTriangle(pixels, depthBuffer, width, height, camera, a, b, c, shaded);
+        }
+    }
+
+    private void drawRampWireframe(
+            Vec3[] corners,
+            int[] pixels,
+            int width,
+            int height,
+            PerspectiveCamera camera,
+            int color) {
+        for (int[] edge : RAMP_EDGES) {
+            drawWorldLine(pixels, width, height, camera, corners[edge[0]], corners[edge[1]], color);
+        }
     }
 
     private void fillPrism(

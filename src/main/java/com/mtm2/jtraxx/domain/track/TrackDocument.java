@@ -488,6 +488,8 @@ public final class TrackDocument {
     }
 
     public enum TrackType {
+        UNKNOWN(0),
+        DRAG(1),
         CIRCUIT(2),
         RALLY(3),
         RUMBLE(4);
@@ -503,12 +505,14 @@ public final class TrackDocument {
         }
 
         public static TrackType fromLegacyValue(int value) {
-            for (TrackType type : values()) {
-                if (type.legacyValue == value) {
-                    return type;
-                }
-            }
-            return CIRCUIT;
+            return switch (value) {
+                case 0 -> UNKNOWN;
+                case 1 -> DRAG;
+                case 2 -> CIRCUIT;
+                case 3 -> RALLY;
+                case 4 -> RUMBLE;
+                default -> UNKNOWN;
+            };
         }
     }
 

@@ -1,7 +1,6 @@
 package com.mtm2.jtraxx.io.def;
 
 import com.mtm2.jtraxx.domain.track.TrackBox;
-import com.mtm2.jtraxx.domain.track.TrackGroundBox;
 import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
@@ -13,8 +12,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -31,10 +32,10 @@ import java.util.Optional;
  * {@code defIndex, strength, x, y, z, pitch, roll, yaw}. Terminal Velocity placement {@code x,z} use
  * {@code 1} terrain cell = {@code 2^20} units; Hellbender {@code x,z} are 16.16 fixed-point world units
  * ({@code world = raw / 65536}, {@code map = world / groundXZScale}) — see {@link HellbenderFlightTerrainDefMapper}.
- * {@code y} is height ({@code 2^15} units per terrain height step). Hellbender horizontal coords use
- * {@link HellbenderFlightTerrainDefMapper} (RAW-sized terrain flip, toroidal wrap in cell space, full-grid gameplay
- * remap, 16.16 world, scale 8, {@code worldMin}, yaw +180°). DEF {@code Y} is not used for horizontal projection (height only:
- * {@code >> 15}).
+ * {@code y} is height: TV/Fury³ use {@code 2^15} units per terrain height step ({@code >> 15}). Hellbender placement
+ * {@code Y} uses 16.16 like horizontal axes ({@link HellbenderFlightTerrainDefMapper#mapLegacyHeightFromDefY}). Hellbender
+ * horizontal coords use {@link HellbenderFlightTerrainDefMapper}: {@code world = raw / 65536}, {@code cell = world / 8},
+ * toroidal wrap via {@code floorMod}, editor cell size 64.
  *
  * <p>Earlier loaders mistakenly treated <em>definition</em> lines (pivot / bounding data near small integers) as
  * placements, which clustered models at the map center or along edges.
@@ -58,6 +59,25 @@ public final class TvDefLoader {
      * indices (÷64), terrain grid size (next-step diagnostics).
      */
     private static final boolean DEBUG_DEF_OBJECT_CELLS = Boolean.getBoolean("jtraxx.debugDefObjectCells");
+
+    /**
+     * Set {@code -Djtraxx.debugDefPlacementHeight=true} to log each Hellbender DEF placement with raw/world Y,
+     * final {@code position[2]}, terrain height at the wrapped object cell, and the resulting height delta.
+     */
+    private static final boolean DEBUG_DEF_PLACEMENT_HEIGHT = Boolean.getBoolean("jtraxx.debugDefPlacementHeight");
+
+    /**
+     * Set {@code -Djtraxx.debugDefUndergroundPlacements=true} to log only Hellbender placements whose final
+     * {@code position[2]} is below the sampled terrain height at their wrapped X/Z cell.
+     */
+    private static final boolean DEBUG_DEF_UNDERGROUND_PLACEMENTS =
+            Boolean.getBoolean("jtraxx.debugDefUndergroundPlacements");
+
+    /**
+     * Set {@code -Djtraxx.debugDefDefinitions=true} to dump instantiated DEF definitions with their six pre-BIN header
+     * integers, selected BIN, instantiated object count, decoded mesh bounds, and renderer scale inputs.
+     */
+    private static final boolean DEBUG_DEF_DEFINITIONS = Boolean.getBoolean("jtraxx.debugDefDefinitions");
 
     private TvDefLoader() {}
 
@@ -88,11 +108,9 @@ public final class TvDefLoader {
             return;
         }
         List<Placement> placements = parsed.placements();
-        if (document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
-            prepareHellbenderWorldOrigin(document, parsed.definitions(), placements);
-            if (DEBUG_DEF_PLACEMENT) {
-                logGroundBoxSamples(document);
-            }
+        Map<Integer, Integer> instantiatedCounts = DEBUG_DEF_DEFINITIONS ? new HashMap<>() : Map.of();
+        if (document.getTrackOrigin() == TrackOrigin.HELLBENDER && DEBUG_DEF_PLACEMENT) {
+            logGroundBoxSamples(document);
         }
         for (int plIndex = 0; plIndex < placements.size(); plIndex++) {
             Placement pl = placements.get(plIndex);
@@ -121,17 +139,19 @@ public final class TvDefLoader {
             int wz = pl.z();
             int[] triplet =
                     document.getTrackOrigin() == TrackOrigin.HELLBENDER
-                            ? new int[] {
-                                HellbenderFlightTerrainDefMapper.mapEditorX(document, wx),
-                                HellbenderFlightTerrainDefMapper.mapEditorY(document, wz),
-                                wy >> 15
-                            }
+                            ? hellbenderDefAnchorTriplet(document, wx, wy, wz)
                             : tvFamilyDefWorldToLegacyTriplet(document, wx, wy, wz);
             if (DEBUG_DEF_PLACEMENT) {
                 logDefPlacementDebug(document, plIndex, pl.defIndex(), binName, wx, wy, wz, triplet);
             }
             if (DEBUG_DEF_OBJECT_CELLS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
                 logHellbenderDefObjectCells(document, plIndex, pl.defIndex(), binName, wx, wz, triplet);
+            }
+            if (DEBUG_DEF_PLACEMENT_HEIGHT && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+                logHellbenderDefPlacementHeight(document, plIndex, pl.defIndex(), binName, wx, wy, wz, triplet);
+            }
+            if (DEBUG_DEF_UNDERGROUND_PLACEMENTS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+                logHellbenderUndergroundPlacement(document, plIndex, binName, wx, wy, wz, triplet);
             }
             if (shouldLogDefInspection(pl.defIndex(), plIndex)) {
                 logDefInspectionLine(plIndex, pl.defIndex(), binName, wx, wz, triplet);
@@ -144,17 +164,19 @@ public final class TvDefLoader {
             box.setPosition(triplet);
             box.setTheta((float) (pl.pitch() * TR_ANGLE_TO_RADIANS));
             box.setPhi((float) (pl.roll() * TR_ANGLE_TO_RADIANS));
-            int yawRaw = pl.yaw();
-            if (document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
-                yawRaw = (yawRaw + 32768) & 0xFFFF;
-            }
-            box.setPsi((float) (yawRaw * TR_ANGLE_TO_RADIANS));
+            box.setPsi((float) (pl.yaw() * TR_ANGLE_TO_RADIANS));
             document.getBoxes().add(box);
             hydrateModelLenient(document, group, modelDecoder, binName, progress);
+            if (DEBUG_DEF_DEFINITIONS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+                instantiatedCounts.merge(pl.defIndex(), 1, Integer::sum);
+            }
+        }
+        if (DEBUG_DEF_DEFINITIONS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+            logHellbenderDefDefinitions(document, parsed.definitions(), instantiatedCounts);
         }
     }
 
-    private record EnemyDefinition(String complexAsset, String simpleAsset) {
+    private record EnemyDefinition(int[] preBinFields, String complexAsset, String simpleAsset) {
         /** BIN path used for TRI geometry when the complex asset is not a mesh ({@code .txt} billboards). */
         String binForHydration() {
             String c = complexAsset.toUpperCase(Locale.ROOT);
@@ -163,6 +185,10 @@ public final class TvDefLoader {
             }
             String s = simpleAsset.toUpperCase(Locale.ROOT);
             return s.endsWith(".BIN") ? s : c;
+        }
+
+        String preBinFieldsCsv() {
+            return Arrays.stream(preBinFields).mapToObj(String::valueOf).collect(java.util.stream.Collectors.joining(","));
         }
     }
 
@@ -261,9 +287,14 @@ public final class TvDefLoader {
     private static EnemyDefinition parseEnemyDefinition(String line) {
         String[] p = line.split(",", -1);
         if (p.length < 2) {
-            return new EnemyDefinition("", "");
+            return new EnemyDefinition(new int[0], "", "");
         }
-        return new EnemyDefinition(p[p.length - 2].trim(), p[p.length - 1].trim());
+        int prefixCount = Math.max(0, p.length - 2);
+        int[] preBinFields = new int[prefixCount];
+        for (int i = 0; i < prefixCount; i++) {
+            preBinFields[i] = parseInt(p[i].trim(), 0);
+        }
+        return new EnemyDefinition(preBinFields, p[p.length - 2].trim(), p[p.length - 1].trim());
     }
 
     /**
@@ -392,107 +423,21 @@ public final class TvDefLoader {
      * {@code position[0],position[1]} on the map plane, vertical game {@code y} → {@code position[2]} legacy height.
      *
      * <p>Terminal Velocity uses an origin at a corner: {@code wx,wz} are non-negative in the 256×256 cell space.
-     * Hellbender uses {@link HellbenderFlightTerrainDefMapper} with world bounds (min/max) set by {@link #loadObjects}
-     * from terrain and placements.
+     * Hellbender uses {@link HellbenderFlightTerrainDefMapper} for wrapped fixed-point cell placement.
      */
     static int[] tvFamilyDefWorldToLegacyTriplet(TrackDocument document, int wx, int wy, int wz) {
         if (document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
-            return new int[] {
-                HellbenderFlightTerrainDefMapper.mapEditorX(document, wx),
-                HellbenderFlightTerrainDefMapper.mapEditorY(document, wz),
-                wy >> 15
-            };
+            return hellbenderDefAnchorTriplet(document, wx, wy, wz);
         }
         return tvFamilyStandardWorldToLegacyTriplet(document, wx, wy, wz);
     }
 
-    /**
-     * Hellbender: world axis-aligned bounds from ground-box corners ({@code grid × groundXZScale}), placements that
-     * will spawn boxes, and world {@code (0,0)} so the heightfield origin matches editor {@code (0,0)} (first occupied
-     * ground column may be &gt; 0 without shifting DEF space).
-     */
-    private static void prepareHellbenderWorldOrigin(
-            TrackDocument document, List<EnemyDefinition> definitions, List<Placement> placements) {
-        double minWx = Double.POSITIVE_INFINITY;
-        double minWz = Double.POSITIVE_INFINITY;
-        double maxWx = Double.NEGATIVE_INFINITY;
-        double maxWz = Double.NEGATIVE_INFINITY;
-        for (TrackGroundBox gb : document.getGroundBoxes()) {
-            double wx = gb.getX() * HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-            double wz = gb.getY() * HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-            minWx = Math.min(minWx, wx);
-            minWz = Math.min(minWz, wz);
-            maxWx = Math.max(maxWx, wx);
-            maxWz = Math.max(maxWz, wz);
-        }
-        for (Placement pl : placements) {
-            if (!hellbenderPlacementSpawnsTrackBox(definitions, pl)) {
-                continue;
-            }
-            double px = pl.x() / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
-            double pz = pl.z() / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
-            minWx = Math.min(minWx, px);
-            minWz = Math.min(minWz, pz);
-            maxWx = Math.max(maxWx, px);
-            maxWz = Math.max(maxWz, pz);
-        }
-        if (!Double.isFinite(minWx)) {
-            document.clearHellbenderWorldBounds();
-            if (DEBUG_DEF_PLACEMENT) {
-                logHellbenderWorldOrigin(document, 0, 0, 0, 0, false);
-            }
-            return;
-        }
-        minWx = Math.min(minWx, 0.0);
-        minWz = Math.min(minWz, 0.0);
-        if (maxWx < minWx + 1e-9) {
-            maxWx = minWx + HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-        }
-        if (maxWz < minWz + 1e-9) {
-            maxWz = minWz + HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-        }
-        document.setHellbenderWorldBounds(minWx, minWz, maxWx, maxWz);
-        if (DEBUG_DEF_PLACEMENT) {
-            logHellbenderWorldOrigin(document, minWx, minWz, maxWx, maxWz, true);
-        }
-    }
-
-    private static boolean hellbenderPlacementSpawnsTrackBox(List<EnemyDefinition> definitions, Placement pl) {
-        if (pl.strength() == 0) {
-            return false;
-        }
-        if (pl.defIndex() < 0 || pl.defIndex() >= definitions.size()) {
-            return false;
-        }
-        String binName = definitions.get(pl.defIndex()).binForHydration();
-        return !binName.isBlank() && binName.endsWith(".BIN");
-    }
-
-    private static void logHellbenderWorldOrigin(
-            TrackDocument document,
-            double minWx,
-            double minWz,
-            double maxWx,
-            double maxWz,
-            boolean hadSamples) {
-        double spanX = maxWx - minWx;
-        double spanZ = maxWz - minWz;
-        double nominal =
-                HellbenderFlightTerrainDefMapper.nominalWorldSpanTerrainCells(document.terrainGridCells());
-        boolean warnX = hadSamples && spanX > nominal + 1.0;
-        boolean warnZ = hadSamples && spanZ > nominal + 1.0;
-        System.out.printf(
-                Locale.ROOT,
-                "[hellbender-def-world] worldMin=(%.4f,%.4f) extent=(%.4f,%.4f) nominalSpan=%.0f gridCells=%d groundBoxes=%d"
-                        + " warnSpan=%s%n",
-                minWx,
-                minWz,
-                spanX,
-                spanZ,
-                nominal,
-                document.terrainGridCells(),
-                document.getGroundBoxes().size(),
-                (warnX || warnZ) ? "X/Z" : "no");
+    /** Hellbender-only: map DEF placement directly into wrapped editor cell space with placement Y only. */
+    private static int[] hellbenderDefAnchorTriplet(TrackDocument document, int rawX, int rawY, int rawZ) {
+        int px = HellbenderFlightTerrainDefMapper.mapEditorX(document, rawX);
+        int py = HellbenderFlightTerrainDefMapper.mapEditorY(document, rawZ);
+        int pz = HellbenderFlightTerrainDefMapper.mapLegacyHeightFromDefY(rawY);
+        return new int[] { px, py, pz };
     }
 
     private static void logGroundBoxSamples(TrackDocument document) {
@@ -536,15 +481,11 @@ public final class TvDefLoader {
         int cell = ViewportDefinition.GRID_CELL_SIZE;
         double worldX = HellbenderFlightTerrainDefMapper.defXToWorldX(rawX);
         double worldZ = HellbenderFlightTerrainDefMapper.defZToWorldZ(rawZ);
-        double cellIdxX = Double.NaN;
-        double cellIdxZ = Double.NaN;
-        if (document.isHellbenderWorldBoundsSet()) {
-            cellIdxX = (worldX - document.getHellbenderWorldMinX()) / HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-            cellIdxZ = (worldZ - document.getHellbenderWorldMinZ()) / HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
-        }
+        int terrainSize = document.terrainGridCells();
+        double cellIdxX = wrappedHellbenderCellIndex(worldX, terrainSize);
+        double cellIdxZ = wrappedHellbenderCellIndex(worldZ, terrainSize);
         int cellX = cell > 0 ? Math.floorDiv(editor[0], cell) : 0;
         int cellY = cell > 0 ? Math.floorDiv(editor[1], cell) : 0;
-        int terrainSize = document.terrainGridCells();
         System.out.printf(
                 Locale.ROOT,
                 "[def-object-cells] pl=%d defIdx=%d bin=%s rawXZ=(%d,%d) worldXZ=(%.6f,%.6f) terrainCellIdxXZ=(%.6f,%.6f)"
@@ -561,6 +502,194 @@ public final class TvDefLoader {
                 cellX,
                 cellY,
                 terrainSize);
+    }
+
+    private static void logHellbenderDefPlacementHeight(
+            TrackDocument document,
+            int plIndex,
+            int defIndex,
+            String binName,
+            int rawX,
+            int rawY,
+            int rawZ,
+            int[] editor) {
+        int cell = ViewportDefinition.GRID_CELL_SIZE;
+        int cellX = cell > 0 ? Math.floorDiv(editor[0], cell) : 0;
+        int cellY = cell > 0 ? Math.floorDiv(editor[1], cell) : 0;
+        int terrainHeight = document.getTerrain().sampleLegacyHeightWholeAt(cellX, cellY);
+        double worldY = rawY / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
+        int finalHeight = editor[2];
+        int deltaFromTerrain = finalHeight - terrainHeight;
+        String relation = deltaFromTerrain < 0 ? "underground" : (deltaFromTerrain == 0 ? "level" : "above");
+        System.out.printf(
+                Locale.ROOT,
+                "[def-placement-height] pl=%d defIdx=%d bin=%s rawXYZ=(%d,%d,%d) worldY=%.6f finalPosZ=%d"
+                        + " terrainHeight=%d delta=%d relation=%s%n",
+                plIndex,
+                defIndex,
+                binName,
+                rawX,
+                rawY,
+                rawZ,
+                worldY,
+                finalHeight,
+                terrainHeight,
+                deltaFromTerrain,
+                relation);
+    }
+
+    private static void logHellbenderUndergroundPlacement(
+            TrackDocument document, int plIndex, String binName, int rawX, int rawY, int rawZ, int[] editor) {
+        int cell = ViewportDefinition.GRID_CELL_SIZE;
+        int cellX = cell > 0 ? Math.floorDiv(editor[0], cell) : 0;
+        int cellY = cell > 0 ? Math.floorDiv(editor[1], cell) : 0;
+        int terrainHeight = document.getTerrain().sampleLegacyHeightWholeAt(cellX, cellY);
+        int finalPosZ = editor[2];
+        int delta = finalPosZ - terrainHeight;
+        if (delta >= 0) {
+            return;
+        }
+        System.out.printf(
+                Locale.ROOT,
+                "[def-underground] pl=%d bin=%s cellXY=(%d,%d) finalPosZ=%d terrainHeight=%d delta=%d rawXYZ=(%d,%d,%d)%n",
+                plIndex,
+                binName,
+                cellX,
+                cellY,
+                finalPosZ,
+                terrainHeight,
+                delta,
+                rawX,
+                rawY,
+                rawZ);
+    }
+
+    private static void logHellbenderDefDefinitions(
+            TrackDocument document, List<EnemyDefinition> definitions, Map<Integer, Integer> instantiatedCounts) {
+        float geometryDivisor = debugModelGeometryDivisor(document.getTrackOrigin());
+        float altitudeScale = debugAltitudeScale();
+        boolean baseZCorrectionApplied = debugBaseZCorrectionApplied(document.getTrackOrigin());
+        for (int defIndex = 0; defIndex < definitions.size(); defIndex++) {
+            int instantiated = instantiatedCounts.getOrDefault(defIndex, 0);
+            if (instantiated <= 0) {
+                continue;
+            }
+            EnemyDefinition def = definitions.get(defIndex);
+            String selectedBin = def.binForHydration();
+            TrackModel model = findModelByBasename(document, selectedBin);
+            ModelBounds bounds = model != null ? ModelBounds.from(model) : null;
+            String renderSummary;
+            if (bounds == null) {
+                renderSummary = String.format(
+                        Locale.ROOT,
+                        "geometryDivisor=%.1f altitudeScale=%.1f baseZCorrectionApplied=%s localZScale=0.75 noDecodedMesh",
+                        geometryDivisor,
+                        altitudeScale,
+                        baseZCorrectionApplied ? "yes" : "no");
+            } else {
+                float renderedSpanX = (bounds.maxX() - bounds.minX()) / geometryDivisor;
+                float renderedSpanY = (bounds.maxY() - bounds.minY()) / geometryDivisor;
+                float renderedSpanZ = ((bounds.maxZ() - bounds.minZ()) / geometryDivisor) * 0.75f;
+                float baseZCorrection = baseZCorrectionApplied ? (bounds.baseZ() / geometryDivisor) * 0.75f : 0.0f;
+                renderSummary = String.format(
+                        Locale.ROOT,
+                        "geometryDivisor=%.1f altitudeScale=%.1f baseZCorrectionApplied=%s baseZCorrection=%.6f"
+                                + " localZScale=0.75 renderedSpanXYZ=(%.6f,%.6f,%.6f)",
+                        geometryDivisor,
+                        altitudeScale,
+                        baseZCorrectionApplied ? "yes" : "no",
+                        baseZCorrection,
+                        renderedSpanX,
+                        renderedSpanY,
+                        renderedSpanZ);
+            }
+            System.out.printf(
+                    Locale.ROOT,
+                    "[def-definition] defIdx=%d complex=%s simple=%s selected=%s preBinFields=[%s] instantiated=%d mesh=%s render=%s%n",
+                    defIndex,
+                    def.complexAsset(),
+                    def.simpleAsset(),
+                    selectedBin,
+                    def.preBinFieldsCsv(),
+                    instantiated,
+                    bounds != null ? bounds.describe() : "missing",
+                    renderSummary);
+        }
+    }
+
+    private static TrackModel findModelByBasename(TrackDocument document, String requestedName) {
+        String key = TrackDocument.modelBasenameKey(requestedName);
+        for (TrackModel model : document.getModels()) {
+            if (TrackDocument.modelBasenameKey(model.getName()).equals(key)) {
+                return model;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Mirrors the current renderer-only geometry divisor choice for debug output without affecting runtime behavior.
+     */
+    private static float debugModelGeometryDivisor(TrackOrigin trackOrigin) {
+        if (trackOrigin == TrackOrigin.TERMINAL_VELOCITY || trackOrigin == TrackOrigin.HELLBENDER) {
+            return 256.0f;
+        }
+        return 64.0f;
+    }
+
+    /** Mirrors {@code SoftwareModelRenderer.ALTITUDE_SCALE} for debug correlation. */
+    private static float debugAltitudeScale() {
+        return 3.0f;
+    }
+
+    /** Mirrors the current renderer behavior for whether {@code baseZ} contributes to world Z. */
+    private static boolean debugBaseZCorrectionApplied(TrackOrigin trackOrigin) {
+        return true;
+    }
+
+    private record ModelBounds(int vertexCount, int baseZ, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        static ModelBounds from(TrackModel model) {
+            if (model == null || model.getVertices().isEmpty()) {
+                return null;
+            }
+            int minX = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            int minY = Integer.MAX_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            int minZ = Integer.MAX_VALUE;
+            int maxZ = Integer.MIN_VALUE;
+            for (var vertex : model.getVertices()) {
+                minX = Math.min(minX, vertex.x());
+                maxX = Math.max(maxX, vertex.x());
+                minY = Math.min(minY, vertex.y());
+                maxY = Math.max(maxY, vertex.y());
+                minZ = Math.min(minZ, vertex.z());
+                maxZ = Math.max(maxZ, vertex.z());
+            }
+            return new ModelBounds(model.getVertices().size(), model.getBaseZ(), minX, maxX, minY, maxY, minZ, maxZ);
+        }
+
+        String describe() {
+            return String.format(
+                    Locale.ROOT,
+                    "vertexCount=%d baseZ=%d boundsX=%d..%d boundsY=%d..%d boundsZ=%d..%d",
+                    vertexCount,
+                    baseZ,
+                    minX,
+                    maxX,
+                    minY,
+                    maxY,
+                    minZ,
+                    maxZ);
+        }
+    }
+
+    private static double wrappedHellbenderCellIndex(double world, int terrainCells) {
+        if (terrainCells <= 0) {
+            return 0;
+        }
+        double cellIdx = world / HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
+        return cellIdx - Math.floor(cellIdx / terrainCells) * terrainCells;
     }
 
     private static void logDefInspectionLine(
@@ -658,7 +787,3 @@ public final class TvDefLoader {
         }
     }
 }
-
-
-
-
