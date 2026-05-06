@@ -32,8 +32,8 @@ import java.util.Optional;
  * {@code 1} terrain cell = {@code 2^20} units; Hellbender {@code x,z} are 16.16 fixed-point world units
  * ({@code world = raw / 65536}, {@code map = world / groundXZScale}) — see {@link HellbenderFlightTerrainDefMapper}.
  * {@code y} is height ({@code 2^15} units per terrain height step). Hellbender horizontal coords use
- * {@link HellbenderFlightTerrainDefMapper} (RAW-sized terrain flip, 64-wide cell ring flip, 16.16 world, scale 8,
- * {@code worldMin}, yaw +180°). DEF {@code Y} is not used for horizontal projection (height only:
+ * {@link HellbenderFlightTerrainDefMapper} (RAW-sized terrain flip, toroidal wrap in cell space, full-grid gameplay
+ * remap, 16.16 world, scale 8, {@code worldMin}, yaw +180°). DEF {@code Y} is not used for horizontal projection (height only:
  * {@code >> 15}).
  *
  * <p>Earlier loaders mistakenly treated <em>definition</em> lines (pivot / bounding data near small integers) as
@@ -622,15 +622,13 @@ public final class TvDefLoader {
 
     private static int[] tvFamilyStandardWorldToLegacyTriplet(TrackDocument document, int wx, int wy, int wz) {
         int g = document.terrainGridCells();
-        int gMax = Math.max(0, g - 1);
-        int gx = clampInt(wx >> 20, 0, gMax);
-        int gz = clampInt(wz >> 20, 0, gMax);
+        int gx = Math.floorMod(wx >> 20, g);
+        int gz = Math.floorMod(wz >> 20, g);
         int extent = document.trackWorldExtent();
-        int maxWorld = Math.max(0, extent - 1);
         int cell = ViewportDefinition.GRID_CELL_SIZE;
         int half = cell / 2;
-        int px = clampInt(gx * cell + half, 0, maxWorld);
-        int py = clampInt(gz * cell + half, 0, maxWorld);
+        int px = Math.floorMod(gx * cell + half, extent);
+        int py = Math.floorMod(gz * cell + half, extent);
         int pz = clampInt(wy >> 15, 0, 255);
         return new int[] { px, py, pz };
     }

@@ -20,6 +20,21 @@ import org.junit.jupiter.api.io.TempDir;
 class TvDefLoaderTest {
 
     @Test
+    void terminalVelocity_defWorldCoords_wrapToroidallyInsteadOfClamp() {
+        TrackDocument document = new TrackDocument();
+        document.getTerrain().setGridSize(256);
+        document.setTrackOrigin(TrackOrigin.TERMINAL_VELOCITY);
+        int extent = document.trackWorldExtent();
+        int oneCell = 1 << 20;
+        int[] negOne = TvDefLoader.tvFamilyDefWorldToLegacyTriplet(document, -oneCell, 0, 0);
+        assertEquals(Math.floorMod(255 * 64 + 32, extent), negOne[0]);
+        assertEquals(32, negOne[1]);
+        int[] wrapGrid = TvDefLoader.tvFamilyDefWorldToLegacyTriplet(document, 256 << 20, 0, 0);
+        assertEquals(32, wrapGrid[0]);
+        assertEquals(32, wrapGrid[1]);
+    }
+
+    @Test
     void hellbenderStyle_txtCollisionProxy_parsesDefinitionsAndPlacements(@TempDir Path temp) throws Exception {
         byte[] defBytes =
                 """
@@ -58,7 +73,7 @@ class TvDefLoaderTest {
         TrackDocument document = new TrackDocument();
         document.getTerrain().setGridSize(256);
         document.setTrackOrigin(TrackOrigin.HELLBENDER);
-        // MCEILGUN: terrain flip then 64-cell ring remap (floorMod baseline).
+        // MCEILGUN: terrain flip, toroidal cell wrap, full-grid gameplay remap.
         document.setHellbenderWorldBounds(-437.4, -241.138671875, 2000.0, 2000.0);
         int[] p = TvDefLoader.tvFamilyDefWorldToLegacyTriplet(document, -23838640, 0, -2360560);
         assertEquals(640, p[0]);
@@ -73,7 +88,7 @@ class TvDefLoaderTest {
         document.setTrackOrigin(TrackOrigin.HELLBENDER);
         double span = (256 - 1) * HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
         document.setHellbenderWorldBounds(0.0, 0.0, span, span);
-        // cellIdx 2 → terrain editor 16192 → cell 253 → floorMod 61 → gameplay cell 2 → 128.
+        // cellIdx 2 → terrain editor 16192 → full-grid flip → 128.
         int[] p = TvDefLoader.tvFamilyDefWorldToLegacyTriplet(document, 1048576, 32768, 1048576);
         assertEquals(128, p[0]);
         assertEquals(128, p[1]);

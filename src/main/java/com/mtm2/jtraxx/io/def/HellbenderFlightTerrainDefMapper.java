@@ -11,8 +11,9 @@ import com.mtm2.jtraxx.render.api.ViewportDefinition;
  * 128×128). Corner editor pixels: {@code editorTerrain = round((terrainGridCells() - 1 - cellIdx) * GRID_CELL_SIZE)}.
  *
  * <p><strong>Stage 2 — 180° at cell granularity:</strong> {@code cell = editorTerrain / GRID_CELL_SIZE}, then
- * {@code cell' = (63 - floorMod(cell, 64))}, {@code editor = cell' * GRID_CELL_SIZE}. This matches the known baseline where
- * objects cover ~¼ of the map (next step will fix span).
+ * {@code cell' = ((terrainCells - 1) - floorMod(cell, terrainCells))}, {@code editor = cell' * GRID_CELL_SIZE}. Raw DEF
+ * horizontal indices that fall outside the heightfield wrap in cell space first (toroidal map), matching repeating TRI
+ * terrain.
  *
  * <p>{@link TrackDocument#getHellbenderWorldMinX()} / {@code Z} come from ground boxes, placements, and world {@code 0}
  * (see {@link TvDefLoader}). DEF {@code Y} is not used here.
@@ -25,9 +26,8 @@ public final class HellbenderFlightTerrainDefMapper {
     /** Hellbender ground XZ scale: world units per terrain grid step (matches engine). */
     public static final double GROUND_XZ_SCALE = 8.0;
 
-    /**
-     * Gameplay cell ring used only for the Hellbender 180° remap ({@code floorMod(cell, 64)}); not the RAW heightfield size.
-     */
+    /** @deprecated Use {@link TrackDocument#terrainGridCells()} for DEF placement wrap; no longer a fixed 64-cell ring. */
+    @Deprecated
     public static final int HELLBENDER_DEF_PLACEMENT_GRID_CELLS = 64;
 
     private static final int CELL = ViewportDefinition.GRID_CELL_SIZE;
@@ -55,7 +55,8 @@ public final class HellbenderFlightTerrainDefMapper {
         ensureWorldBounds(document);
         double cellIdx = (defXToWorldX(defX) - document.getHellbenderWorldMinX()) / GROUND_XZ_SCALE;
         int editorTerrain = terrainFlipToEditorPixels(document, cellIdx);
-        return hellbenderGameplayCellFlip(editorTerrain);
+        return wrapEditorPixel(
+                hellbenderGameplayCellFlip(editorTerrain, document.terrainGridCells()), document.trackWorldExtent());
     }
 
     /** Editor map Y from DEF Z (horizontal map axis; DEF Y is height only). */
@@ -63,21 +64,40 @@ public final class HellbenderFlightTerrainDefMapper {
         ensureWorldBounds(document);
         double cellIdx = (defZToWorldZ(defZ) - document.getHellbenderWorldMinZ()) / GROUND_XZ_SCALE;
         int editorTerrain = terrainFlipToEditorPixels(document, cellIdx);
-        return hellbenderGameplayCellFlip(editorTerrain);
+        return wrapEditorPixel(
+                hellbenderGameplayCellFlip(editorTerrain, document.terrainGridCells()), document.trackWorldExtent());
+    }
+
+    /** Maps a possibly out-of-range terrain cell index into {@code [0, terrainCells)} before RAW flip. */
+    private static double wrapTerrainCellIndex(double cellIdx, int terrainCells) {
+        if (terrainCells <= 1) {
+            return 0;
+        }
+        double frac = cellIdx - Math.floor(cellIdx);
+        long q = (long) Math.floor(cellIdx);
+        long wrapped = Math.floorMod(q, (long) terrainCells);
+        return wrapped + frac;
     }
 
     private static int terrainFlipToEditorPixels(TrackDocument document, double cellIdx) {
-        double maxIdx = Math.max(0, document.terrainGridCells() - 1);
-        double flipped = maxIdx - cellIdx;
+        int g = document.terrainGridCells();
+        double maxIdx = Math.max(0, g - 1);
+        double wrappedCell = wrapTerrainCellIndex(cellIdx, g);
+        double flipped = maxIdx - wrappedCell;
         return (int) Math.round(flipped * CELL);
     }
 
-    private static int hellbenderGameplayCellFlip(int editorTerrainCornerPx) {
-        int g = HELLBENDER_DEF_PLACEMENT_GRID_CELLS;
+    private static int hellbenderGameplayCellFlip(int editorTerrainCornerPx, int terrainGridCells) {
+        int g = Math.max(1, terrainGridCells);
         int cell = Math.floorDiv(editorTerrainCornerPx, CELL);
         int cellMod = Math.floorMod(cell, g);
         int flippedCell = (g - 1) - cellMod;
         return flippedCell * CELL;
+    }
+
+    private static int wrapEditorPixel(int editorPixel, int trackWorldExtent) {
+        int extent = Math.max(1, trackWorldExtent);
+        return Math.floorMod(editorPixel, extent);
     }
 
     private static void ensureWorldBounds(TrackDocument document) {

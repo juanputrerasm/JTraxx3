@@ -8,9 +8,9 @@ import org.junit.jupiter.api.Test;
 
 class HellbenderFlightTerrainDefMapperTest {
 
-    /** 256 RAW: stage-2 {@code floorMod(cell,64)} baseline (~¼ map coverage). */
+    /** 256 RAW: terrain flip then full-grid 180° remap ({@code floorMod(cell, terrainCells)}). */
     @Test
-    void terrainFlipThen64CellGameplayRemap_256Raw() {
+    void terrainFlipThenFullGridGameplayRemap_256Raw() {
         TrackDocument doc = new TrackDocument();
         doc.setTrackOrigin(TrackOrigin.HELLBENDER);
         doc.getTerrain().setGridSize(256);
@@ -22,13 +22,13 @@ class HellbenderFlightTerrainDefMapperTest {
         assertEquals(64, HellbenderFlightTerrainDefMapper.mapEditorX(doc, eightWorldUnits));
         assertEquals(64, HellbenderFlightTerrainDefMapper.mapEditorY(doc, eightWorldUnits));
         int lastCellCornerWorld = (int) Math.round(255 * 8.0 * HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR);
-        assertEquals(4032, HellbenderFlightTerrainDefMapper.mapEditorX(doc, lastCellCornerWorld));
-        assertEquals(4032, HellbenderFlightTerrainDefMapper.mapEditorY(doc, lastCellCornerWorld));
+        assertEquals(16320, HellbenderFlightTerrainDefMapper.mapEditorX(doc, lastCellCornerWorld));
+        assertEquals(16320, HellbenderFlightTerrainDefMapper.mapEditorY(doc, lastCellCornerWorld));
     }
 
-    /** MORBOS-sized RAW (128×128): same ¼-map stage-2 behaviour; extent follows terrain grid. */
+    /** MORBOS-sized RAW (128×128): full-grid stage-2 remap; extent follows terrain grid. */
     @Test
-    void terrainFlipThen64CellGameplayRemap_128Raw_morbosCheckpoint() {
+    void terrainFlipThenFullGridGameplayRemap_128Raw_morbosCheckpoint() {
         TrackDocument doc = new TrackDocument();
         doc.setTrackOrigin(TrackOrigin.HELLBENDER);
         doc.getTerrain().setGridSize(128);
@@ -36,7 +36,7 @@ class HellbenderFlightTerrainDefMapperTest {
         doc.setHellbenderWorldBounds(0.0, 0.0, span, span);
         assertEquals(0, HellbenderFlightTerrainDefMapper.mapEditorX(doc, 0));
         int lastCellCornerWorld = (int) Math.round(127 * 8.0 * HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR);
-        assertEquals(4032, HellbenderFlightTerrainDefMapper.mapEditorX(doc, lastCellCornerWorld));
+        assertEquals(8128, HellbenderFlightTerrainDefMapper.mapEditorX(doc, lastCellCornerWorld));
     }
 
     @Test
@@ -47,6 +47,6 @@ class HellbenderFlightTerrainDefMapperTest {
         double span = (256 - 1) * HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE;
         doc.setHellbenderWorldBounds(0.0, 0.0, span, span);
         int defCell201 = 201 * 8 * (int) HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
-        assertEquals(9 * 64, HellbenderFlightTerrainDefMapper.mapEditorX(doc, defCell201));
+        assertEquals(12864, HellbenderFlightTerrainDefMapper.mapEditorX(doc, defCell201));
     }
 }
