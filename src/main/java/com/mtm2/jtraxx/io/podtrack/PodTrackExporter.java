@@ -11,12 +11,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * First-pass POD export: embeds one SIT item whose body contains a Traxx V2 binary payload.
+ * Writes a minimal single-entry POD whose sole {@code .SIT} body concatenates a short TrackEd-style text header
+ * (LVL/display lines) with a {@link TxxTrackWriter} binary payload, matching the shape consumed by
+ * {@link EmbeddedTxxTrackLoader}.
  */
 public final class PodTrackExporter {
     private final PodArchiveWriter archiveWriter = new PodArchiveWriter();
     private final TxxTrackWriter txxWriter = new TxxTrackWriter();
 
+    /**
+     * Serializes {@code document} to TXX bytes, wraps them in a generated {@code .SIT} name, and writes one POD blob.
+     */
     public void write(TrackDocument document, Path podPath) throws IOException {
         String sitName = defaultSitName(document);
         byte[] sitBody = buildSitBody(document);

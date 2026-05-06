@@ -11,12 +11,27 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
+/**
+ * Builds {@linkplain PodTrackLoader.PodTrackChoice track picker rows} from an in-memory {@link PodArchive} without
+ * prescribing how the archive was obtained (single read from disk vs. reused handle). MTM-family PODs list
+ * {@code .SIT} entries; TV-family PODs list surface {@code .LVL} entries (tunnel terrain slots excluded).
+ */
 final class PodTrackChoiceCatalog {
     private PodTrackChoiceCatalog() {
     }
 
+    /**
+     * Reads {@code podPath} from disk then {@link #listPodTrackChoices(PodArchive, Path)}.
+     */
     static List<PodTrackLoader.PodTrackChoice> listPodTrackChoices(Path podPath) throws IOException {
-        PodArchive archive = new PodArchiveReader().read(podPath);
+        return listPodTrackChoices(new PodArchiveReader().read(podPath), podPath);
+    }
+
+    /**
+     * When any {@code .SIT} entries exist, lists only those (MTM-family / TrackEd); otherwise lists TV-family surface
+     * {@code .LVL} entries whose terrain slot is not a tunnel world. Never inspects LVL slots when SIT tracks are present.
+     */
+    static List<PodTrackLoader.PodTrackChoice> listPodTrackChoices(PodArchive archive, Path podPath) throws IOException {
         List<PodArchive.Entry> sitEntries = archive.getEntriesByExtension(".SIT");
         if (!sitEntries.isEmpty()) {
             List<PodTrackLoader.PodTrackChoice> out = new ArrayList<>(sitEntries.size());
@@ -28,7 +43,7 @@ final class PodTrackChoiceCatalog {
             }
             return List.copyOf(out);
         }
-        List<PodArchive.Entry> lvlEntries = flightSurfaceLvlEntries(archive);
+        List<PodArchive.Entry> lvlEntries = tvFamilySurfaceLvlEntries(archive);
         if (lvlEntries.isEmpty()) {
             if (!archive.getEntriesByExtension(".LVL").isEmpty()) {
                 throw new IOException(
@@ -46,18 +61,26 @@ final class PodTrackChoiceCatalog {
         return List.copyOf(out);
     }
 
-    static List<PodArchive.Entry> flightSurfaceLvlEntries(PodArchive archive) {
+    /**
+     * Returns {@code .LVL} entries suitable as TV-family primary levels: terrain slot line must not reference a
+     * tunnel {@code .TNL} world.
+     */
+    static List<PodArchive.Entry> tvFamilySurfaceLvlEntries(PodArchive archive) {
         List<PodArchive.Entry> all = archive.getEntriesByExtension(".LVL");
         List<PodArchive.Entry> out = new ArrayList<>();
         for (PodArchive.Entry e : all) {
-            if (!isTunnelFlightLvl(archive.getEntryBytes(e))) {
+            if (!tvFamilyLvlTerrainSlotIsTunnel(archive.getEntryBytes(e))) {
                 out.add(e);
             }
         }
         return out;
     }
 
-    static boolean isTunnelFlightLvl(byte[] lvlBytes) {
+    /**
+     * Reads the third line of a TV-family {@code .LVL} text header as the terrain resource; tunnel interiors use a
+     * {@code .TNL} slot instead of surface terrain.
+     */
+    static boolean tvFamilyLvlTerrainSlotIsTunnel(byte[] lvlBytes) {
         List<String> lines = linesFromBytes(lvlBytes);
         if (lines.size() < 3) {
             return false;
@@ -66,6 +89,7 @@ final class PodTrackChoiceCatalog {
         return slot2.endsWith(".TNL");
     }
 
+    /** Locates an embedded {@code TRAXXV1} / {@code TRAXXV2} magic offset inside a SIT blob. */
     static int indexOfTraxxBinary(byte[] bytes) {
         if (bytes == null || bytes.length < 7) {
             return -1;

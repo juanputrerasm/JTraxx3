@@ -27,6 +27,16 @@ public final class TrackBox {
     private String modelName;
     private String crushName;
 
+    /**
+     * Hellbender / TV DEF: 0-based index in the source {@code .DEF} placement list for this box, or {@code -1} if
+     * unknown (e.g. MTM tracks).
+     */
+    private int flightDefPlacementIndex = -1;
+
+    /** Raw DEF horizontal coordinates from the placement line (for map debug overlays). */
+    private int flightDefRawX;
+    private int flightDefRawZ;
+
     public int[] getPosition() {
         return position;
     }
@@ -225,6 +235,30 @@ public final class TrackBox {
 
     public void setCrushName(String crushName) {
         this.crushName = crushName;
+    }
+
+    public int getFlightDefPlacementIndex() {
+        return flightDefPlacementIndex;
+    }
+
+    public void setFlightDefPlacementIndex(int flightDefPlacementIndex) {
+        this.flightDefPlacementIndex = flightDefPlacementIndex;
+    }
+
+    public int getFlightDefRawX() {
+        return flightDefRawX;
+    }
+
+    public void setFlightDefRawX(int flightDefRawX) {
+        this.flightDefRawX = flightDefRawX;
+    }
+
+    public int getFlightDefRawZ() {
+        return flightDefRawZ;
+    }
+
+    public void setFlightDefRawZ(int flightDefRawZ) {
+        this.flightDefRawZ = flightDefRawZ;
     }
 }
 

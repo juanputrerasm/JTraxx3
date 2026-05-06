@@ -7,7 +7,7 @@ import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TexturePaletteRemapper;
 import com.mtm2.jtraxx.io.bin.TrackModelBinDecoder;
-import com.mtm2.jtraxx.io.def.TerminalRealityDefLoader;
+import com.mtm2.jtraxx.io.def.TvDefLoader;
 import com.mtm2.jtraxx.io.pod.PodArchive;
 import com.mtm2.jtraxx.io.pod.PodArchiveGroup;
 import com.mtm2.jtraxx.io.podtrack.PodModelAssetLoader;
@@ -21,7 +21,8 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Loads Terminal-Reality flight-family LVL files from POD resources.
+ * Loads TV-family {@code .LVL} level headers from TRI POD resources ({@code .LVL} is the principal orchestration file
+ * for TV-family PODs; in MTM-family PODs {@code .LVL} may appear but is secondary to {@code .SIT}).
  */
 public final class LvlTrackLoader {
     private final LoadProgressListener progressListener;
@@ -52,7 +53,10 @@ public final class LvlTrackLoader {
         this.ttyMetadataLoader = ttyMetadataLoader != null ? ttyMetadataLoader : new TtyMetadataLoader();
     }
 
-    public void loadTerminalRealityLvl(TrackDocument document, PodArchiveGroup group, PodArchive.Entry lvlEntry) {
+    /**
+     * Parses a TV-family primary {@code .LVL} entry: terrain, palette, textures, sky, DEF objects, and trailers.
+     */
+    public void loadTvFamilyLvl(TrackDocument document, PodArchiveGroup group, PodArchive.Entry lvlEntry) {
         PodArchive primary = group.primary();
         byte[] lvlBytes = primary.getEntryBytes(lvlEntry);
         List<String> lines = toLines(lvlBytes);
@@ -147,12 +151,12 @@ public final class LvlTrackLoader {
             groundBoxLayerLoader.load(document, group, lines.get(2));
         }
 
-        parseFlightLvlTrailers(document, lines);
+        parseTvFamilyLvlTrailers(document, lines);
 
         String defTitle = upper(lines.get(12));
         if (!defTitle.isBlank() && !defTitle.startsWith("NULL.")) {
             progress("Reading DEF objects", 72);
-            TerminalRealityDefLoader.loadObjects(document, group, defTitle, modelDecoder, progressListener);
+            TvDefLoader.loadObjects(document, group, defTitle, modelDecoder, progressListener);
             for (TrackModel model : document.getModels()) {
                 modelAssetLoader.registerModelTextureReferences(document, group, model);
             }
@@ -178,7 +182,8 @@ public final class LvlTrackLoader {
         document.setSkyTexture(sky);
     }
 
-    private void parseFlightLvlTrailers(TrackDocument document, List<String> lines) {
+    /** Parses optional video/auxiliary resource lines after the fixed LVL header block. */
+    private void parseTvFamilyLvlTrailers(TrackDocument document, List<String> lines) {
         document.getFlightVideoPaths().clear();
         document.getFlightAuxiliaryResources().clear();
         for (int i = 22; i < lines.size(); i++) {

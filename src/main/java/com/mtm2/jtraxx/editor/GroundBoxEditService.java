@@ -28,7 +28,7 @@ public final class GroundBoxEditService {
     }
 
     public int encodedTextureWithPreservedAlignment(int current, int textureIndex) {
-        return (current & 0xF000) | (textureIndex & 0x0FFF);
+        return TexturePaintService.encodedTextureWithPreservedAlignment(current, textureIndex);
     }
 
     public void transformTextures(TrackGroundBox groundBox, boolean rotate) {
@@ -39,12 +39,11 @@ public final class GroundBoxEditService {
     }
 
     public int rotateEncodedTexture(int value) {
-        int rotation = ((value & 0xC000) >>> 14) + 1;
-        return (value & 0x3FFF) | ((rotation & 0x03) << 14);
+        return TexturePaintService.rotateEncodedTexture(value);
     }
 
     public int mirrorEncodedTexture(int value) {
-        return value ^ 0x2000;
+        return TexturePaintService.mirrorEncodedTexture(value);
     }
 }
 

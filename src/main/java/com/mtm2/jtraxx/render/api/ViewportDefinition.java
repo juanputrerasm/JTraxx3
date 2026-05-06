@@ -37,7 +37,7 @@ public record ViewportDefinition(
         boolean showColliderBoxes,
         float displayGamma,
         /**
-         * Extra 90° steps (0–3) added to terrain texture corner rotation for Terminal-Reality flight maps (TV / Fury³ / Hellbender).
+         * Extra 90° steps (0–3) added to terrain texture corner rotation for TV-family maps (TV / Fury³ / Hellbender).
          * Lets you align CLR tiles interactively when file decoding is uncertain.
          */
         int flightTerrainTextureRotationQuarterTurns) {

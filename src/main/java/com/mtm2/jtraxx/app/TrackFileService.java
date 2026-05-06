@@ -17,8 +17,26 @@ public final class TrackFileService {
     private final PodTrackExporter podTrackExporter = new PodTrackExporter();
     private final TxxTrackWriter txxTrackWriter = new TxxTrackWriter();
 
+    /**
+     * Opens a POD once; use {@link #listPodTrackChoices(OpenedTrackPod)} then pass the same instance to
+     * {@link TrackDocumentLoader#loadWithReport(Path, int, LoadProgressListener, OpenedTrackPod)}.
+     */
+    public OpenedTrackPod openPod(Path podPath) throws IOException {
+        return OpenedTrackPod.read(podPath);
+    }
+
+    /** Lists tracks using an archive already read via {@link #openPod(Path)}. */
+    public List<PodTrackChoice> listPodTrackChoices(OpenedTrackPod opened) throws IOException {
+        return mapChoices(PodTrackLoader.listPodTrackChoices(opened.archive(), opened.path()));
+    }
+
+    /** Lists tracks by reading the POD from disk (convenience when a second read on load is acceptable). */
     public List<PodTrackChoice> listPodTrackChoices(Path podPath) throws IOException {
-        return PodTrackLoader.listPodTrackChoices(podPath).stream()
+        return mapChoices(PodTrackLoader.listPodTrackChoices(podPath));
+    }
+
+    private static List<PodTrackChoice> mapChoices(java.util.List<PodTrackLoader.PodTrackChoice> raw) {
+        return raw.stream()
                 .map(choice -> new PodTrackChoice(
                         choice.trackIndex(), choice.entryName(), choice.displayName(), choice.tunnelWorld()))
                 .toList();

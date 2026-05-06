@@ -16,10 +16,11 @@ public final class TrackDocument {
         MTM1,
         MTM2,
         CPR,
-        /** Terminal Velocity (1995) and structurally compatible POD/LVL data. */
+        /**
+         * Terminal Velocity, Fury³, and other TV-family titles whose retail POD archives are structurally the same as
+         * TV (TRI container + LVL stack); TV and Fury³ cannot be told apart from the archive alone.
+         */
         TERMINAL_VELOCITY,
-        /** Fury³ POD/LVL (Terminal Reality, POD family shared with TV). */
-        FURY3,
         /** Hellbender: TV-family LVL plus extended trailer lines (cutscenes, ground extensions). */
         HELLBENDER
     }
@@ -31,6 +32,22 @@ public final class TrackDocument {
     private String localeName = "Traxxville USA";
     private TrackType trackType = TrackType.CIRCUIT;
     private TrackOrigin trackOrigin = TrackOrigin.UNKNOWN;
+
+    /**
+     * Hellbender-only: axis-aligned world AABB in engine units ({@code rawDef / 65536}) for DEF horizontal placement.
+     * {@link com.mtm2.jtraxx.io.def.HellbenderFlightTerrainDefMapper}: terrain flip uses {@link #terrainGridCells()} from RAW;
+     * 180° at {@code floorMod(cell,64)} granularity. {@code worldMax} is for diagnostics. Bounds merge ground boxes,
+     * placements, and world {@code 0}.
+     */
+    private double hellbenderWorldMinX;
+
+    /** Hellbender-only: same as {@link #hellbenderWorldMinX} for DEF Z → editor map Y. */
+    private double hellbenderWorldMinZ;
+
+    private double hellbenderWorldMaxX;
+    private double hellbenderWorldMaxZ;
+
+    private boolean hellbenderWorldBoundsSet;
     private int waterLevel;
     private int versionFlags;
     private int ambientSound = 14;
@@ -125,6 +142,41 @@ public final class TrackDocument {
 
     public void setTrackOrigin(TrackOrigin trackOrigin) {
         this.trackOrigin = trackOrigin != null ? trackOrigin : TrackOrigin.UNKNOWN;
+    }
+
+    public double getHellbenderWorldMinX() {
+        return hellbenderWorldMinX;
+    }
+
+    public double getHellbenderWorldMinZ() {
+        return hellbenderWorldMinZ;
+    }
+
+    public double getHellbenderWorldMaxX() {
+        return hellbenderWorldMaxX;
+    }
+
+    public double getHellbenderWorldMaxZ() {
+        return hellbenderWorldMaxZ;
+    }
+
+    public boolean isHellbenderWorldBoundsSet() {
+        return hellbenderWorldBoundsSet;
+    }
+
+    public void setHellbenderWorldBounds(double minWorldX, double minWorldZ, double maxWorldX, double maxWorldZ) {
+        if (maxWorldX < minWorldX || maxWorldZ < minWorldZ) {
+            throw new IllegalArgumentException("Hellbender world bounds require max >= min on each axis.");
+        }
+        this.hellbenderWorldMinX = minWorldX;
+        this.hellbenderWorldMinZ = minWorldZ;
+        this.hellbenderWorldMaxX = maxWorldX;
+        this.hellbenderWorldMaxZ = maxWorldZ;
+        this.hellbenderWorldBoundsSet = true;
+    }
+
+    public void clearHellbenderWorldBounds() {
+        this.hellbenderWorldBoundsSet = false;
     }
 
     public int getWaterLevel() {
@@ -350,7 +402,7 @@ public final class TrackDocument {
     }
 
     /**
-     * Tunnel networks referenced from Terminal-Reality-family levels (parsed from {@code .TNL}).
+     * Tunnel networks referenced from TV-family levels (parsed from {@code .TNL}).
      */
     public List<FlightTunnelLink> getFlightTunnelLinks() {
         return flightTunnelLinks;

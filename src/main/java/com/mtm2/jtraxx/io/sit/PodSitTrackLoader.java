@@ -23,7 +23,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Loads TrackEd-style SIT entries embedded in POD archives.
+ * Loads .SIT entries embedded in POD archives.
  */
 public final class PodSitTrackLoader {
     private final LoadProgressListener progressListener;

@@ -26,8 +26,12 @@ public final class TrackImporterRegistry {
         importers.add(new ExtensionTrackImporter(".pod") {
             @Override
             public TrackImportResult importTrack(TrackImportRequest request) throws IOException {
+                PodTrackLoader loader = new PodTrackLoader(request.progressListener());
+                var opened = request.openedPod();
                 return new TrackImportResult(
-                        new PodTrackLoader(request.progressListener()).load(request.source(), request.trackIndex()),
+                        opened != null
+                                ? loader.load(opened.archive(), request.source(), request.trackIndex())
+                                : loader.load(request.source(), request.trackIndex()),
                         List.of());
             }
         });

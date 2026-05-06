@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
+import com.mtm2.jtraxx.domain.track.TrackTexture;
 import org.junit.jupiter.api.Test;
 
 class TxxRoundTripTest {
@@ -18,6 +19,12 @@ class TxxRoundTripTest {
         source.getPalette().setActData(new byte[256 * 3]);
         source.getTerrain().setRawData(new byte[256 * 256]);
         TrackTerrain.applyBlobInference(source.getTerrain(), null, null);
+        TrackTexture tex = new TrackTexture();
+        tex.setName("GRASS.RAW");
+        tex.setWidth(64);
+        tex.setHeight(64);
+        tex.setData(new byte[64 * 64]);
+        source.getTextures().add(tex);
 
         byte[] payload = new TxxTrackWriter().writeToBytes(source);
         TrackDocument read = new TxxTrackReader().readWithReport(payload, "round.txx", null).document();
@@ -27,5 +34,7 @@ class TxxRoundTripTest {
         assertEquals("Testville", read.getLocaleName());
         assertEquals(17, read.getWaterLevel());
         assertEquals(256, read.getTerrain().getGridSize());
+        assertEquals(1, read.getTextures().size());
+        assertEquals("GRASS.RAW", read.getTextures().get(0).getName());
     }
 }

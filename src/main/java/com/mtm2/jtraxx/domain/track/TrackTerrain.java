@@ -7,7 +7,7 @@ public final class TrackTerrain {
     private int rawBytesPerCell = 1;
     /**
      * {@code CLR} bytes per terrain cell: {@code 2} for MTM/CPR (texture index + alignment), {@code 1} for
-     * Terminal-Reality flight maps (single texture id per cell, 256×256 = 65536-byte {@code CLR}).
+     * TV-family flight maps (single texture id per cell, 256×256 = 65536-byte {@code CLR}).
      */
     private int clrBytesPerCell = 2;
     private String rawName;

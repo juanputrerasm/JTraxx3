@@ -14,7 +14,9 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Hydrates POD model stubs, BIN geometry, and model texture dependencies.
+ * Resolves model and texture assets referenced from POD archives: finds {@code .BIN} / RAW entries, decodes geometry
+ * with {@link TrackModelBinDecoder}, and fills {@link TrackTexture} slots in {@code modelTextures} with optional
+ * {@link TexturePaletteRemapper} using companion {@code .ACT} palettes when present.
  */
 public final class PodModelAssetLoader {
     private final LoadProgressListener progressListener;
@@ -25,6 +27,10 @@ public final class PodModelAssetLoader {
         this.modelDecoder = modelDecoder != null ? modelDecoder : new TrackModelBinDecoder();
     }
 
+    /**
+     * Locates or creates a {@link TrackModel} by {@code requestedName}, pulls POD entry bytes, runs BIN decode, and
+     * registers referenced model textures from polygon/animated texture names.
+     */
     public TrackModel hydrateModelStub(
             TrackDocument document,
             PodArchive archive,
@@ -47,6 +53,7 @@ public final class PodModelAssetLoader {
         return model;
     }
 
+    /** Loads RAW/ACT-backed textures for every polygon and animated texture name on a single-POD model. */
     public void registerModelTextureReferences(TrackDocument document, PodArchive archive, TrackModel model) {
         for (var polygon : model.getPolygons()) {
             if (polygon.textureName() != null && !polygon.textureName().isBlank()) {
@@ -60,6 +67,7 @@ public final class PodModelAssetLoader {
         }
     }
 
+    /** Same as {@link #registerModelTextureReferences(TrackDocument, PodArchive, TrackModel)} for multi-POD groups. */
     public void registerModelTextureReferences(TrackDocument document, PodArchiveGroup group, TrackModel model) {
         for (var polygon : model.getPolygons()) {
             if (polygon.textureName() != null && !polygon.textureName().isBlank()) {

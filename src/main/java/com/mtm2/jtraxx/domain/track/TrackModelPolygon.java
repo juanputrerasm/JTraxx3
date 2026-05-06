@@ -9,6 +9,6 @@ public record TrackModelPolygon(
         int[] vertexIndices,
         int[] textureU,
         int[] textureV) {
-    /** Same divisor jtrfp applies to raw U/V ints in Terminal-Reality BIN face blocks. */
+    /** Same divisor jtrfp applies to raw U/V ints in TRI {@code .BIN} face blocks. */
     public static final float BIN_TEXTURE_UV_SCALE = (float) 0xFF0000;
 }

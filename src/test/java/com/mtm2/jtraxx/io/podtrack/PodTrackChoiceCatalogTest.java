@@ -25,9 +25,9 @@ class PodTrackChoiceCatalogTest {
 
     @Test
     void detectsTunnelFlightLevelByTerrainSlot() {
-        assertTrue(PodTrackChoiceCatalog.isTunnelFlightLvl(bytes("intro\nterrain.tnl\nlevel.tnl\n")));
-        assertFalse(PodTrackChoiceCatalog.isTunnelFlightLvl(bytes("intro\nterrain.raw\nlevel.raw\n")));
-        assertFalse(PodTrackChoiceCatalog.isTunnelFlightLvl(bytes("intro\nterrain.tnl\n")));
+        assertTrue(PodTrackChoiceCatalog.tvFamilyLvlTerrainSlotIsTunnel(bytes("intro\nterrain.tnl\nlevel.tnl\n")));
+        assertFalse(PodTrackChoiceCatalog.tvFamilyLvlTerrainSlotIsTunnel(bytes("intro\nterrain.raw\nlevel.raw\n")));
+        assertFalse(PodTrackChoiceCatalog.tvFamilyLvlTerrainSlotIsTunnel(bytes("intro\nterrain.tnl\n")));
     }
 
     private static byte[] bytes(String text) {

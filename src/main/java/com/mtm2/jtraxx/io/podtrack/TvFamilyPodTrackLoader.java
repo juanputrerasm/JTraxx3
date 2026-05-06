@@ -9,15 +9,23 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
-final class TerminalRealityPodTrackLoader {
+/**
+ * TV-family POD load path: where {@code .LVL} is the principal orchestration file (not MTM-family {@code .SIT}
+ * tracks). Picks a surface {@code .LVL} from {@link PodTrackChoiceCatalog#tvFamilySurfaceLvlEntries} and runs
+ * {@link LvlTrackLoader#loadTvFamilyLvl}.
+ */
+final class TvFamilyPodTrackLoader {
     private final LoadProgressListener progressListener;
     private final LvlTrackLoader lvlTrackLoader;
 
-    TerminalRealityPodTrackLoader(LoadProgressListener progressListener, LvlTrackLoader lvlTrackLoader) {
+    TvFamilyPodTrackLoader(LoadProgressListener progressListener, LvlTrackLoader lvlTrackLoader) {
         this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
         this.lvlTrackLoader = lvlTrackLoader;
     }
 
+    /**
+     * @param lvlEntries surface levels only (terrain slot referencing {@code .TNL} tunnel worlds already excluded)
+     */
     TrackDocument load(Path podPath, PodArchiveGroup group, List<PodArchive.Entry> lvlEntries, int trackIndex)
             throws IOException {
         if (trackIndex < 0 || trackIndex >= lvlEntries.size()) {
@@ -27,14 +35,10 @@ final class TerminalRealityPodTrackLoader {
         TrackDocument document = new TrackDocument();
         document.setSourceName(podPath.getFileName().toString());
         document.setComment(primary.getComment());
-        document.setTrackOrigin(FlightPodOriginDetector.fromPodCommentAndPath(primary.getComment(), podPath));
+        document.setTrackOrigin(TvFamilyPodOriginDetector.fromPodArchive(primary));
         PodArchive.Entry lvlEntry = lvlEntries.get(trackIndex);
-        if (PodTrackChoiceCatalog.isTunnelFlightLvl(primary.getEntryBytes(lvlEntry))) {
-            throw new IOException(
-                    "Tunnel/interior level is not supported (terrain references .TNL). Open a surface level instead.");
-        }
-        progress("Reading flight level " + lvlEntry.name(), 12);
-        lvlTrackLoader.loadTerminalRealityLvl(document, group, lvlEntry);
+        progress("Reading TV-family LVL " + lvlEntry.name(), 12);
+        lvlTrackLoader.loadTvFamilyLvl(document, group, lvlEntry);
         progress("POD track loaded", 95);
         return document;
     }

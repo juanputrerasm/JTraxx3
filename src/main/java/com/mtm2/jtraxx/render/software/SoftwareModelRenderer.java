@@ -385,7 +385,7 @@ final class SoftwareModelRenderer {
 
     private static float modelVertexGeometryDivisor(TrackDocument document) {
         TrackOrigin o = document.getTrackOrigin();
-        if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3) {
+        if (o == TrackOrigin.TERMINAL_VELOCITY) {
             return TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR;
         }
         if (o == TrackOrigin.HELLBENDER) {
@@ -773,9 +773,7 @@ final class SoftwareModelRenderer {
         float tw = texture != null ? texture.getWidth() : 256;
         float th = texture != null ? texture.getHeight() : 256;
         float legacyTexelBias = texture != null && texture.getWidth() == 64 ? 0.25f : 1.0f;
-        boolean trBinUv = trackOrigin == TrackOrigin.TERMINAL_VELOCITY
-                || trackOrigin == TrackOrigin.FURY3
-                || trackOrigin == TrackOrigin.HELLBENDER;
+        boolean trBinUv = trackOrigin == TrackOrigin.TERMINAL_VELOCITY || trackOrigin == TrackOrigin.HELLBENDER;
         float inv = 1.0f / TrackModelPolygon.BIN_TEXTURE_UV_SCALE;
         for (int i = 0; i < u.length; i++) {
             float uPx;

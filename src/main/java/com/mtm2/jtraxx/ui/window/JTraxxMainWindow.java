@@ -10,6 +10,7 @@ import com.mtm2.jtraxx.domain.track.TrackSound;
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
+import com.mtm2.jtraxx.app.OpenedTrackPod;
 import com.mtm2.jtraxx.app.TrackDocumentLoader;
 import com.mtm2.jtraxx.app.TrackFileService;
 import com.mtm2.jtraxx.app.TrackFileService.ExtractionResult;
@@ -21,6 +22,10 @@ import com.mtm2.jtraxx.editor.ClipboardService;
 import com.mtm2.jtraxx.editor.CourseEditService;
 import com.mtm2.jtraxx.editor.GroundBoxEditService;
 import com.mtm2.jtraxx.editor.SelectionService;
+import com.mtm2.jtraxx.editor.TerrainBrushTool;
+import com.mtm2.jtraxx.editor.TerrainEditBrushGrid;
+import com.mtm2.jtraxx.editor.TerrainEditService;
+import com.mtm2.jtraxx.editor.TexturePaintService;
 import com.mtm2.jtraxx.ui.dialog.LightingDialog;
 import com.mtm2.jtraxx.ui.dialog.ModelViewerDialog;
 import com.mtm2.jtraxx.ui.dialog.ObjectPropertiesDialog;
@@ -129,6 +134,8 @@ public final class JTraxxMainWindow extends JFrame {
     private final CourseEditService courseEditService = new CourseEditService();
     private final GroundBoxEditService groundBoxEditService = new GroundBoxEditService();
     private final SelectionService selectionService = new SelectionService();
+    private final TexturePaintService texturePaintService = new TexturePaintService();
+    private final TerrainEditService terrainEditService = new TerrainEditService();
     private final TrackFileService fileService = new TrackFileService();
     private final BufferedImage appIconImage = UiImageSupport.loadAppIcon();
     private ApplicationPreferences preferences = ApplicationPreferences.load();
@@ -524,14 +531,14 @@ public final class JTraxxMainWindow extends JFrame {
     private JPanel buildTerrainToolPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         JPanel tools = new JPanel(new GridLayout(2, 4, 4, 4));
-        addTerrainToolButton(tools, "Raise", TerrainTool.RAISE);
-        addTerrainToolButton(tools, "Hill", TerrainTool.HILL);
-        addTerrainToolButton(tools, "Slope", TerrainTool.SLOPE);
-        addTerrainToolButton(tools, "Mound", TerrainTool.MOUND);
-        addTerrainToolButton(tools, "Bumps", TerrainTool.BUMPS);
-        addTerrainToolButton(tools, "Smooth", TerrainTool.SMOOTH);
-        addTerrainToolButton(tools, "Plane", TerrainTool.PLANE);
-        addTerrainToolButton(tools, "Single", TerrainTool.SINGLE);
+        addTerrainToolButton(tools, "Raise", TerrainBrushTool.RAISE);
+        addTerrainToolButton(tools, "Hill", TerrainBrushTool.HILL);
+        addTerrainToolButton(tools, "Slope", TerrainBrushTool.SLOPE);
+        addTerrainToolButton(tools, "Mound", TerrainBrushTool.MOUND);
+        addTerrainToolButton(tools, "Bumps", TerrainBrushTool.BUMPS);
+        addTerrainToolButton(tools, "Smooth", TerrainBrushTool.SMOOTH);
+        addTerrainToolButton(tools, "Plane", TerrainBrushTool.PLANE);
+        addTerrainToolButton(tools, "Single", TerrainBrushTool.SINGLE);
         panel.add(tools, BorderLayout.NORTH);
 
         JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
@@ -560,14 +567,14 @@ public final class JTraxxMainWindow extends JFrame {
         return panel;
     }
 
-    private void addTerrainToolButton(JPanel panel, String label, TerrainTool tool) {
+    private void addTerrainToolButton(JPanel panel, String label, TerrainBrushTool tool) {
         JToggleButton button = new JToggleButton(label);
         button.putClientProperty("terrainTool", tool);
         button.addActionListener(event -> {
-            if (tool == TerrainTool.SINGLE && terrainAltitude() == 32) {
+            if (tool == TerrainBrushTool.SINGLE && terrainAltitude() == 32) {
                 terrainAltitudeSpinner.setValue(1);
             }
-            if (tool != TerrainTool.SINGLE) {
+            if (tool != TerrainBrushTool.SINGLE) {
                 singlePointTerrainPick = null;
             }
             updateTerrainToolControls();
@@ -576,7 +583,7 @@ public final class JTraxxMainWindow extends JFrame {
         installViewportRefocus(button);
         terrainToolGroup.add(button);
         panel.add(button);
-        if (tool == TerrainTool.RAISE) {
+        if (tool == TerrainBrushTool.RAISE) {
             button.setSelected(true);
         }
     }
@@ -1229,9 +1236,23 @@ public final class JTraxxMainWindow extends JFrame {
      *     multi-track picker and keep {@link #currentTrackIndex} (used by Reload).
      */
     private void openTrack(Path path, boolean reusePodTrackIndexIfSameFile) {
+        OpenedTrackPod openedPod = null;
+        String pathLower = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (pathLower.endsWith(".pod")) {
+            try {
+                openedPod = fileService.openPod(path);
+            } catch (IOException ex) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Failed to read POD:\n" + ex.getMessage(),
+                        "Open Track",
+                        JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        }
         final int loadIndex;
         try {
-            loadIndex = resolveTrackIndexForOpen(path, reusePodTrackIndexIfSameFile);
+            loadIndex = resolveTrackIndexForOpen(path, reusePodTrackIndexIfSameFile, openedPod);
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(
                     this,
@@ -1250,12 +1271,16 @@ public final class JTraxxMainWindow extends JFrame {
         rebuildSceneBrowser();
         rerender();
         beginLoadingProgress("Opening " + path.getFileName(), 0);
+        final OpenedTrackPod openedPodForWorker = openedPod;
         new SwingWorker<TrackLoadResult, LoadingProgress>() {
             @Override
             protected TrackLoadResult doInBackground() throws Exception {
                 publish(new LoadingProgress("Opening " + path.getFileName(), 5));
-                return loader.loadWithReport(path, loadIndex, (message, percent) ->
-                        publish(new LoadingProgress(message, percent)));
+                return loader.loadWithReport(
+                        path,
+                        loadIndex,
+                        (message, percent) -> publish(new LoadingProgress(message, percent)),
+                        openedPodForWorker);
             }
 
             @Override
@@ -1299,12 +1324,16 @@ public final class JTraxxMainWindow extends JFrame {
      * Chooses embedded track index for POD opens. Multiple entries show a picker unless {@code reusePodTrackIndexIfSameFile}
      * and the path matches the already-loaded source (Reload).
      */
-    private int resolveTrackIndexForOpen(Path path, boolean reusePodTrackIndexIfSameFile) throws IOException {
+    private int resolveTrackIndexForOpen(Path path, boolean reusePodTrackIndexIfSameFile, OpenedTrackPod openedPod)
+            throws IOException {
         String lower = path.getFileName().toString().toLowerCase(Locale.ROOT);
         if (!lower.endsWith(".pod")) {
             return 0;
         }
-        List<PodTrackChoice> choices = fileService.listPodTrackChoices(path);
+        if (openedPod == null) {
+            throw new IllegalStateException("POD must be opened before resolving track index");
+        }
+        List<PodTrackChoice> choices = fileService.listPodTrackChoices(openedPod);
         if (choices.isEmpty()) {
             throw new IOException("No tracks found in POD archive");
         }
@@ -2052,35 +2081,17 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("Select a texture in the Textures viewer first.");
             return;
         }
-        paintTextureArea(lastTerrainPick.gridX(), lastTerrainPick.gridY(), paintWidth(), paintHeight(), textureIndex);
+        texturePaintService.paintTextureRectangle(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                lastTerrainPick.gridX(),
+                lastTerrainPick.gridY(),
+                paintWidth(),
+                paintHeight(),
+                textureIndex);
         texturesModeButton.setSelected(true);
         rerender();
         statusLabel.setText("Painted " + lastTerrainPick.label() + " with " + selectedPaintTextureName);
-    }
-
-    private void paintTextureArea(int startX, int startY, int areaWidth, int areaHeight, int textureIndex) {
-        int g = activeTerrainGridCells();
-        int gMax = g - 1;
-        int clrBytes = g * g * 2;
-        byte[] clr = currentDocument.getTerrain().getClrData();
-        if (clr == null || clr.length < clrBytes) {
-            clr = new byte[clrBytes];
-            currentDocument.getTerrain().setClrData(clr);
-        }
-        for (int y = 0; y < areaHeight; y++) {
-            for (int x = 0; x < areaWidth; x++) {
-                int gridX = startX + x;
-                int gridY = startY + y;
-                if (gridX < 0 || gridX > gMax || gridY < 0 || gridY > gMax) {
-                    continue;
-                }
-                int offset = (gridX + gridY * g) * 2;
-                int previous = Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
-                int next = (previous & 0xF000) | (textureIndex & 0x0FFF);
-                clr[offset] = (byte) (next & 0xFF);
-                clr[offset + 1] = (byte) ((next >>> 8) & 0xFF);
-            }
-        }
     }
 
     private void showTextureViewer() {
@@ -2164,7 +2175,7 @@ public final class JTraxxMainWindow extends JFrame {
                   4 / 6: yaw left / right
                   3 / 9: pitch down / up
                   5: level pitch
-                  , / .: strafe left / right
+                  < / >: strafe left / right
 
                 Object editing
                   Right-click object/terrain: object context menu
@@ -2443,8 +2454,7 @@ public final class JTraxxMainWindow extends JFrame {
             case CPR -> "CPR";
             case MTM2 -> "MTM2";
             case MTM1 -> "MTM1";
-            case TERMINAL_VELOCITY -> "TV";
-            case FURY3 -> "Fury3";
+            case TERMINAL_VELOCITY -> "TV / Fury³";
             case HELLBENDER -> "Hellbender";
             case UNKNOWN -> "Unknown";
         };
@@ -2802,7 +2812,7 @@ public final class JTraxxMainWindow extends JFrame {
                 return;
             }
             if (currentEditorMode() == ViewportDefinition.EditorMode.TERRAIN) {
-                if (currentTerrainTool() == TerrainTool.SINGLE) {
+                if (currentTerrainTool() == TerrainBrushTool.SINGLE) {
                     singlePointTerrainPick = terrainPick;
                     updateTerrainSinglePointPreview(viewport, terrainPick);
                     statusLabel.setText("Single point armed at " + terrainPick.label() + "; press S/X to raise/lower");
@@ -3489,16 +3499,14 @@ public final class JTraxxMainWindow extends JFrame {
         if (lastTerrainPick == null || currentDocument == null) {
             return;
         }
-        forEachPaintCell(lastTerrainPick.gridX(), lastTerrainPick.gridY(), areaWidth, areaHeight, (gridX, gridY) -> {
-            int value = terrainTextureWord(gridX, gridY);
-            if (rotate) {
-                int rotation = ((value & 0xC000) >>> 14) + 1;
-                value = (value & 0x3FFF) | ((rotation & 0x03) << 14);
-            } else {
-                value ^= 0x2000;
-            }
-            setTerrainTextureWord(gridX, gridY, value);
-        });
+        texturePaintService.transformTerrainTextureRectangle(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                lastTerrainPick.gridX(),
+                lastTerrainPick.gridY(),
+                areaWidth,
+                areaHeight,
+                rotate);
         rerender();
     }
 
@@ -3508,13 +3516,13 @@ public final class JTraxxMainWindow extends JFrame {
         }
         textureAreaClipboardWidth = paintWidth();
         textureAreaClipboardHeight = paintHeight();
-        textureAreaClipboard = new int[textureAreaClipboardWidth * textureAreaClipboardHeight];
-        for (int y = 0; y < textureAreaClipboardHeight; y++) {
-            for (int x = 0; x < textureAreaClipboardWidth; x++) {
-                textureAreaClipboard[x + y * textureAreaClipboardWidth] =
-                        terrainTextureWord(lastTerrainPick.gridX() + x, lastTerrainPick.gridY() + y);
-            }
-        }
+        textureAreaClipboard = texturePaintService.copyTerrainTextureWords(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                lastTerrainPick.gridX(),
+                lastTerrainPick.gridY(),
+                textureAreaClipboardWidth,
+                textureAreaClipboardHeight);
         statusLabel.setText("Copied texture area " + textureAreaClipboardWidth + "x" + textureAreaClipboardHeight);
     }
 
@@ -3522,14 +3530,14 @@ public final class JTraxxMainWindow extends JFrame {
         if (lastTerrainPick == null || textureAreaClipboard == null) {
             return;
         }
-        for (int y = 0; y < textureAreaClipboardHeight; y++) {
-            for (int x = 0; x < textureAreaClipboardWidth; x++) {
-                setTerrainTextureWord(
-                        lastTerrainPick.gridX() + x,
-                        lastTerrainPick.gridY() + y,
-                        textureAreaClipboard[x + y * textureAreaClipboardWidth]);
-            }
-        }
+        texturePaintService.pasteTerrainTextureWords(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                lastTerrainPick.gridX(),
+                lastTerrainPick.gridY(),
+                textureAreaClipboard,
+                textureAreaClipboardWidth,
+                textureAreaClipboardHeight);
         rerender();
         statusLabel.setText("Pasted texture area");
     }
@@ -3538,7 +3546,7 @@ public final class JTraxxMainWindow extends JFrame {
         if (currentDocument == null || lastTerrainPick == null) {
             return;
         }
-        TerrainEditGrid editGrid = makeTerrainEditGrid();
+        TerrainEditBrushGrid editGrid = makeTerrainEditGrid();
         terrainAreaClipboardWidth = editGrid.width();
         terrainAreaClipboardHeight = editGrid.height();
         terrainAreaClipboard = new byte[terrainAreaClipboardWidth * terrainAreaClipboardHeight];
@@ -3708,80 +3716,42 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("Select a paint texture first.");
             return;
         }
-        paintTextureArea(lastTerrainPick.gridX(), lastTerrainPick.gridY(), paintWidth(), paintHeight(), textureIndex);
+        texturePaintService.paintTextureRectangle(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                lastTerrainPick.gridX(),
+                lastTerrainPick.gridY(),
+                paintWidth(),
+                paintHeight(),
+                textureIndex);
         rerender();
         statusLabel.setText("Replaced area with " + selectedPaintTextureName);
     }
 
-    private int terrainTextureWord(int gridX, int gridY) {
-        byte[] clr = ensureClrData();
-        int g = activeTerrainGridCells();
-        int gMax = g - 1;
-        int x = clampInt(gridX, 0, gMax);
-        int y = clampInt(gridY, 0, gMax);
-        int offset = (x + y * g) * 2;
-        return Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
-    }
-
-    private void setTerrainTextureWord(int gridX, int gridY, int value) {
-        byte[] clr = ensureClrData();
-        int g = activeTerrainGridCells();
-        int gMax = g - 1;
-        if (gridX < 0 || gridX > gMax || gridY < 0 || gridY > gMax) {
-            return;
-        }
-        int offset = (gridX + gridY * g) * 2;
-        clr[offset] = (byte) (value & 0xFF);
-        clr[offset + 1] = (byte) ((value >>> 8) & 0xFF);
-    }
-
-    private byte[] ensureClrData() {
-        int clrBytes = activeTerrainGridCells() * activeTerrainGridCells() * 2;
-        byte[] clr = currentDocument.getTerrain().getClrData();
-        if (clr == null || clr.length < clrBytes) {
-            clr = new byte[clrBytes];
-            currentDocument.getTerrain().setClrData(clr);
-        }
-        return clr;
-    }
-
-    private void forEachPaintCell(int startX, int startY, int areaWidth, int areaHeight, CellConsumer consumer) {
-        int gMax = activeTerrainGridCells() - 1;
-        for (int y = 0; y < areaHeight; y++) {
-            for (int x = 0; x < areaWidth; x++) {
-                int gridX = startX + x;
-                int gridY = startY + y;
-                if (gridX >= 0 && gridX <= gMax && gridY >= 0 && gridY <= gMax) {
-                    consumer.accept(gridX, gridY);
-                }
-            }
-        }
-    }
-
     private void updateTerrainToolControls() {
-        boolean single = currentTerrainTool() == TerrainTool.SINGLE;
+        boolean single = currentTerrainTool() == TerrainBrushTool.SINGLE;
         terrainWidthSpinner.setEnabled(!single);
         terrainHeightSpinner.setEnabled(!single);
     }
 
-    private TerrainTool currentTerrainTool() {
+    private TerrainBrushTool currentTerrainTool() {
         ButtonModel model = terrainToolGroup.getSelection();
         if (model == null) {
-            return TerrainTool.RAISE;
+            return TerrainBrushTool.RAISE;
         }
         for (java.util.Enumeration<javax.swing.AbstractButton> buttons = terrainToolGroup.getElements(); buttons.hasMoreElements();) {
             javax.swing.AbstractButton button = buttons.nextElement();
             if (button.getModel() == model) {
                 Object tool = button.getClientProperty("terrainTool");
-                return tool instanceof TerrainTool terrainTool ? terrainTool : TerrainTool.RAISE;
+                return tool instanceof TerrainBrushTool terrainTool ? terrainTool : TerrainBrushTool.RAISE;
             }
         }
-        return TerrainTool.RAISE;
+        return TerrainBrushTool.RAISE;
     }
 
     private void updateTerrainPreview() {
         if (currentDocument != null && currentEditorMode() == ViewportDefinition.EditorMode.TERRAIN) {
-            TerrainPick pick = currentTerrainTool() == TerrainTool.SINGLE && singlePointTerrainPick != null
+            TerrainPick pick = currentTerrainTool() == TerrainBrushTool.SINGLE && singlePointTerrainPick != null
                     ? singlePointTerrainPick
                     : lastTerrainPick;
             if (pick != null) {
@@ -3791,9 +3761,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void updateTerrainPreview(ViewportDefinition viewport, TerrainPick pick) {
-        TerrainEditGrid editGrid = makeTerrainEditGrid();
-        TerrainTool tool = currentTerrainTool();
-        if (tool == TerrainTool.SINGLE) {
+        TerrainEditBrushGrid editGrid = makeTerrainEditGrid();
+        TerrainBrushTool tool = currentTerrainTool();
+        if (tool == TerrainBrushTool.SINGLE) {
             updateTerrainSinglePointPreview(viewport, pick);
             return;
         }
@@ -3838,7 +3808,7 @@ public final class JTraxxMainWindow extends JFrame {
                         resultHeights);
             }
         }
-        int labelCount = tool == TerrainTool.BUMPS || tool == TerrainTool.SMOOTH ? 1 : 2;
+        int labelCount = tool == TerrainBrushTool.BUMPS || tool == TerrainBrushTool.SMOOTH ? 1 : 2;
         int[] labelX = new int[labelCount];
         int[] labelY = new int[labelCount];
         String[] labelText = new String[labelCount];
@@ -3962,68 +3932,48 @@ public final class JTraxxMainWindow extends JFrame {
                 : projectPerspective(viewport, worldX, worldY, z + 6);
     }
 
-    private int previewHeightForCell(int gridX, int gridY, int editX, int editY, TerrainEditGrid editGrid) {
-        TerrainTool tool = currentTerrainTool();
-        int current = terrainHeight(gridX, gridY);
-        if (tool == TerrainTool.SMOOTH) {
-            return smoothTerrainHeight(gridX, gridY);
-        }
-        if (tool == TerrainTool.PLANE) {
-            return clampInt(terrainAltitude(), 0, 255);
-        }
-        if (tool == TerrainTool.SINGLE) {
-            return clampInt(current + terrainAltitude(), 0, 255);
-        }
-        return clampInt(current + editGrid.valueAt(editX, editY), 2, 255);
+    private int previewHeightForCell(int gridX, int gridY, int editX, int editY, TerrainEditBrushGrid editGrid) {
+        return terrainEditService.previewBrushHeight(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                currentTerrainTool(),
+                gridX,
+                gridY,
+                editX,
+                editY,
+                editGrid,
+                terrainAltitude());
     }
 
     private void applyTerrainToolAtPick(TerrainPick pick) {
-        if (currentTerrainTool() == TerrainTool.SINGLE) {
-            return;
-        }
-        ensureRawTerrain();
-        TerrainEditGrid editGrid = makeTerrainEditGrid();
-        int halfWidth = (editGrid.width() - 1) / 2;
-        int halfHeight = (editGrid.height() - 1) / 2;
-        int g = activeTerrainGridCells();
-        int gMax = g - 1;
-        var terrain = currentDocument.getTerrain();
-        for (int y = 0; y < editGrid.height(); y++) {
-            int gy = pick.gridY() + y - halfHeight;
-            if (gy < 0 || gy > gMax) {
-                continue;
-            }
-            for (int x = 0; x < editGrid.width(); x++) {
-                int gx = pick.gridX() + x - halfWidth;
-                if (gx < 0 || gx > gMax) {
-                    continue;
-                }
-                int cellIndex = gx + gy * g;
-                int next = previewHeightForCell(gx, gy, x, y, editGrid);
-                terrain.writeHeightByte(cellIndex, next);
-            }
-        }
+        terrainEditService.applyBrushToTerrain(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                pick.gridX(),
+                pick.gridY(),
+                makeTerrainEditGrid(),
+                currentTerrainTool(),
+                terrainAltitude());
         rerender();
         updateTerrainPreview();
         statusLabel.setText("Applied " + currentTerrainTool().label() + " terrain tool");
     }
 
     private void applySinglePointTerrainEdit(int direction) {
-        if (currentDocument == null || currentTerrainTool() != TerrainTool.SINGLE) {
+        if (currentDocument == null || currentTerrainTool() != TerrainBrushTool.SINGLE) {
             return;
         }
         if (singlePointTerrainPick == null) {
             statusLabel.setText("Click a terrain point first, then press S/X to raise/lower");
             return;
         }
-        ensureRawTerrain();
-        int g = activeTerrainGridCells();
-        int cellIndex = singlePointTerrainPick.gridX() + singlePointTerrainPick.gridY() * g;
         int delta = Math.max(1, Math.abs(terrainAltitude())) * direction;
-        var terrain = currentDocument.getTerrain();
-        terrain.writeHeightByte(
-                cellIndex,
-                clampInt(terrain.sampleHeightByte(cellIndex) + delta, 0, 255));
+        terrainEditService.applySinglePointDelta(
+                currentDocument.getTerrain(),
+                activeTerrainGridCells(),
+                singlePointTerrainPick.gridX(),
+                singlePointTerrainPick.gridY(),
+                delta);
         singlePointTerrainPick = terrainPickAtCell(singlePointTerrainPick.gridX(), singlePointTerrainPick.gridY());
         lastTerrainPick = singlePointTerrainPick;
         rerender();
@@ -4031,89 +3981,14 @@ public final class JTraxxMainWindow extends JFrame {
         statusLabel.setText(singlePointTerrainPick.status());
     }
 
-    private TerrainEditGrid makeTerrainEditGrid() {
-        TerrainTool tool = currentTerrainTool();
-        if (tool == TerrainTool.SINGLE) {
-            return new TerrainEditGrid(1, 1, new int[] { terrainAltitude() });
-        }
-        int sourceWidth = terrainToolWidth();
-        int sourceHeight = terrainToolHeight();
-        double arg = Math.PI * terrainOrientationSlider.getValue() / 4.0;
-        double sinArg = 10.0 * Math.sin(arg);
-        double cosArg = 10.0 * Math.cos(arg);
-        int width = Math.min(24, (int) ((Math.abs(cosArg * sourceWidth) + Math.abs(sinArg * sourceHeight)) / 10.0));
-        int height = Math.min(24, (int) ((Math.abs(sinArg * sourceWidth) + Math.abs(cosArg * sourceHeight)) / 10.0));
-        width = Math.max(1, width);
-        height = Math.max(1, height);
-        int[] values = new int[width * height];
-        int halfWidth = (width - 1) / 2;
-        int halfHeight = (height - 1) / 2;
-        int sourceHalfWidth = Math.max(1, (sourceWidth - 1) / 2);
-        int sourceHalfHeight = Math.max(1, (sourceHeight - 1) / 2);
-        int altitude = terrainAltitude();
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                double roti = cosArg * (x - halfWidth) - sinArg * (y - halfHeight);
-                double rotj = sinArg * (x - halfWidth) + cosArg * (y - halfHeight);
-                int ii = roundLegacy(roti);
-                int jj = roundLegacy(rotj);
-                int absI = Math.abs(ii);
-                int absJ = Math.abs(jj);
-                double value = switch (tool) {
-                    case RAISE -> altitude;
-                    case HILL -> Math.signum(altitude == 0 ? 1 : altitude)
-                            * Math.sqrt(bell(altitude, absI, sourceHalfWidth, 0.09)
-                            * bell(altitude, absJ, sourceHalfHeight, 0.09));
-                    case SLOPE -> Math.max(0.0, (0.1 * altitude * (10.0 * sourceHalfWidth + roti)) / sourceWidth);
-                    case MOUND -> bell(altitude, absI, sourceHalfWidth, 0.06);
-                    case BUMPS -> altitude * ((x * 73 + y * 151 + 41) & 255) / 255.0;
-                    case SMOOTH, PLANE, SINGLE -> 0.0;
-                };
-                if (absI > 10 * (sourceHalfWidth + 1) || absJ > 10 * (sourceHalfHeight + 1)) {
-                    value = 0.0;
-                }
-                if (tool != TerrainTool.RAISE && tool != TerrainTool.SMOOTH && tool != TerrainTool.SINGLE) {
-                    value = applyTerrainCurvature(value, altitude);
-                }
-                values[x + y * width] = roundLegacy(value);
-            }
-        }
-        return new TerrainEditGrid(width, height, values);
-    }
-
-    private double bell(int altitude, int distance, int halfSize, double scale) {
-        return altitude * Math.exp(-scale * (distance * distance) / (double) Math.max(1, halfSize * halfSize));
-    }
-
-    private double applyTerrainCurvature(double value, int altitude) {
-        if (terrainCurvatureSlider.getValue() == 3 || altitude == 0 || value == 0.0) {
-            return value;
-        }
-        double power = switch (terrainCurvatureSlider.getValue()) {
-            case 0 -> 0.2;
-            case 1 -> 0.5;
-            case 2 -> 0.75;
-            case 4 -> 1.4;
-            case 5 -> 2.0;
-            case 6 -> 3.0;
-            default -> 1.0;
-        };
-        double normalized = value / altitude;
-        if (normalized < 0.0) {
-            return value;
-        }
-        return altitude * Math.pow(normalized, power);
-    }
-
-    private int smoothTerrainHeight(int gridX, int gridY) {
-        int g = activeTerrainGridCells();
-        if (gridX < 1 || gridX > g - 2 || gridY < 1 || gridY > g - 2) {
-            return terrainHeight(gridX, gridY);
-        }
-        return (terrainHeight(gridX, gridY + 1)
-                + terrainHeight(gridX, gridY - 1)
-                + terrainHeight(gridX + 1, gridY)
-                + terrainHeight(gridX - 1, gridY)) / 4;
+    private TerrainEditBrushGrid makeTerrainEditGrid() {
+        return terrainEditService.buildBrushGrid(
+                currentTerrainTool(),
+                terrainToolWidth(),
+                terrainToolHeight(),
+                terrainOrientationSlider.getValue(),
+                terrainCurvatureSlider.getValue(),
+                terrainAltitude());
     }
 
     private int terrainToolWidth() {
@@ -4128,24 +4003,8 @@ public final class JTraxxMainWindow extends JFrame {
         return ((Number) terrainAltitudeSpinner.getValue()).intValue();
     }
 
-    private static int roundLegacy(double value) {
-        return value < 0.0 ? (int) (value - 0.499) : (int) (value + 0.499);
-    }
-
     private byte[] ensureRawTerrain() {
-        int cells = activeTerrainGridCells() * activeTerrainGridCells();
-        int bpc = currentDocument.getTerrain().getRawBytesPerCell();
-        int need = cells * bpc;
-        byte[] raw = currentDocument.getTerrain().getRawData();
-        if (raw == null || raw.length < need) {
-            raw = new byte[need];
-            currentDocument.getTerrain().setRawData(raw);
-            TrackTerrain.applyBlobInference(
-                    currentDocument.getTerrain(),
-                    currentDocument.getTerrain().getClrData(),
-                    currentDocument.getTerrain().getLteData());
-        }
-        return raw;
+        return terrainEditService.ensureRawTerrain(currentDocument.getTerrain(), activeTerrainGridCells());
     }
 
     private void addCourseSegmentFromContextPick(TerrainPick pick) {
@@ -4654,7 +4513,7 @@ public final class JTraxxMainWindow extends JFrame {
             return 0;
         }
         TrackDocument.TrackOrigin o = currentDocument.getTrackOrigin();
-        if (o == TrackDocument.TrackOrigin.TERMINAL_VELOCITY || o == TrackDocument.TrackOrigin.FURY3) {
+        if (o == TrackDocument.TrackOrigin.TERMINAL_VELOCITY) {
             return 3;
         }
         return 0;
@@ -5556,36 +5415,6 @@ public final class JTraxxMainWindow extends JFrame {
             String status) {
     }
 
-    private enum TerrainTool {
-        RAISE("Raise"),
-        HILL("Hill"),
-        SLOPE("Slope"),
-        MOUND("Mound"),
-        BUMPS("Bumps"),
-        SMOOTH("Smooth"),
-        PLANE("Plane"),
-        SINGLE("Single-point direct edit");
-
-        private final String label;
-
-        TerrainTool(String label) {
-            this.label = label;
-        }
-
-        String label() {
-            return label;
-        }
-    }
-
-    private record TerrainEditGrid(int width, int height, int[] values) {
-        int valueAt(int x, int y) {
-            if (x < 0 || x >= width || y < 0 || y >= height) {
-                return 0;
-            }
-            return values[x + y * width];
-        }
-    }
-
     private static final class ImageTransferable implements Transferable {
         private final java.awt.Image image;
 
@@ -5610,11 +5439,6 @@ public final class JTraxxMainWindow extends JFrame {
             }
             return image;
         }
-    }
-
-    @FunctionalInterface
-    private interface CellConsumer {
-        void accept(int gridX, int gridY);
     }
 
     /**

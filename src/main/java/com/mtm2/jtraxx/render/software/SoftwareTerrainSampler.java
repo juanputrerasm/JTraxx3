@@ -107,9 +107,7 @@ final class SoftwareTerrainSampler {
             return alignment;
         }
         TrackOrigin origin = document.getTrackOrigin();
-        if (origin != TrackOrigin.TERMINAL_VELOCITY
-                && origin != TrackOrigin.FURY3
-                && origin != TrackOrigin.HELLBENDER) {
+        if (origin != TrackOrigin.TERMINAL_VELOCITY && origin != TrackOrigin.HELLBENDER) {
             return alignment;
         }
         int mirror = alignment & 0x3000;
@@ -173,7 +171,7 @@ final class SoftwareTerrainSampler {
         if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
             int b = Byte.toUnsignedInt(clr[terrainIndex]);
             TrackOrigin o = document.getTrackOrigin();
-            if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3) {
+            if (o == TrackOrigin.TERMINAL_VELOCITY) {
                 int idx6 = b & 0x3F;
                 int textureCount = document.getTextures().size();
                 if (textureCount > 0 && idx6 < textureCount) {
@@ -221,7 +219,7 @@ final class SoftwareTerrainSampler {
         if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
             int b = Byte.toUnsignedInt(clr[terrainIndex]);
             TrackOrigin o = document.getTrackOrigin();
-            if (o == TrackOrigin.TERMINAL_VELOCITY || o == TrackOrigin.FURY3) {
+            if (o == TrackOrigin.TERMINAL_VELOCITY) {
                 int idx6 = b & 0x3F;
                 int textureCount = document.getTextures().size();
                 if (textureCount <= 0 || idx6 < textureCount) {

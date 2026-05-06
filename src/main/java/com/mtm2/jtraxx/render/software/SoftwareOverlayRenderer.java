@@ -5,6 +5,7 @@ import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import java.util.List;
@@ -20,6 +21,7 @@ final class SoftwareOverlayRenderer {
     private static final int TRUCK_FILL = 0xFFFFFFFF;
     private static final int TRUCK_OUTLINE = 0xFFFF3030;
     private static final int TRUCK_TEXT = 0xFF000000;
+    private static final int FLIGHT_DEF_LABEL_COLOR = 0xFF00E5FF;
 
     private final SoftwareRasterizer rasterizer;
     private final SoftwareTextureSampler textureSampler;
@@ -72,6 +74,7 @@ final class SoftwareOverlayRenderer {
     }
 
     void drawBoxesTopDown(
+            TrackDocument document,
             List<TrackBox> boxes,
             int[] pixels,
             int width,
@@ -82,14 +85,81 @@ final class SoftwareOverlayRenderer {
             TrackBox box = boxes.get(i);
             int[] position = box.getPosition();
             int color = i == selectedBoxIndex ? MODEL_WIREFRAME_SELECTED : (box.getType() == 99 ? 0xFFFFA500 : BOX_COLOR);
-            drawDisc(
-                    pixels,
-                    width,
-                    height,
-                    projection.worldToPixelX(position[0]),
-                    projection.worldToPixelY(position[1]),
-                    2,
-                    color);
+            int px = projection.worldToPixelX(position[0]);
+            int py = projection.worldToPixelY(position[1]);
+            drawDisc(pixels, width, height, px, py, 2, color);
+            if (showFlightDefMapLabels(document) && box.getFlightDefPlacementIndex() >= 0) {
+                drawFlightDefDebugLabelsTopDown(pixels, width, height, px, py, box);
+            }
+        }
+    }
+
+    private static boolean showFlightDefMapLabels(TrackDocument document) {
+        if (document == null || document.getTrackOrigin() != TrackOrigin.HELLBENDER) {
+            return false;
+        }
+        String p = System.getProperty("jtraxx.debugDefMapLabels", "true");
+        return !"false".equalsIgnoreCase(p.trim());
+    }
+
+    private void drawFlightDefDebugLabelsTopDown(
+            int[] pixels, int width, int height, int dotPixelX, int dotPixelY, TrackBox box) {
+        int cell = ViewportDefinition.GRID_CELL_SIZE;
+        int[] pos = box.getPosition();
+        // Hellbender DEF uses grid-corner TrackBox coords (see HellbenderFlightTerrainDefMapper).
+        int cellX = cell > 0 ? Math.floorDiv(pos[0], cell) : 0;
+        int cellY = cell > 0 ? Math.floorDiv(pos[1], cell) : 0;
+        String bin = normalizeName(box.getModelName());
+        if (bin.length() > 14) {
+            bin = bin.substring(0, 14);
+        }
+        String raw = box.getFlightDefRawX() + ":" + box.getFlightDefRawZ();
+        if (raw.length() > 24) {
+            raw = raw.substring(0, 24);
+        }
+        int lx = dotPixelX + 4;
+        int ly = dotPixelY - 26;
+        int line = 9;
+        drawTinyStringLeft(pixels, width, height, lx, ly, "#" + box.getFlightDefPlacementIndex(), FLIGHT_DEF_LABEL_COLOR);
+        drawTinyStringLeft(
+                pixels, width, height, lx, ly + line, "C" + cellX + "," + cellY, FLIGHT_DEF_LABEL_COLOR);
+        drawTinyStringLeft(pixels, width, height, lx, ly + line * 2, bin, FLIGHT_DEF_LABEL_COLOR);
+        drawTinyStringLeft(pixels, width, height, lx, ly + line * 3, "R" + raw, FLIGHT_DEF_LABEL_COLOR);
+    }
+
+    private void drawTinyStringLeft(
+            int[] pixels, int width, int height, int leftX, int topY, String text, int color) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        String upper = text.toUpperCase(Locale.ROOT);
+        int glyphWidth = 5;
+        int spacing = 1;
+        int cursorX = leftX;
+        int cursorY = topY;
+        for (int i = 0; i < upper.length(); i++) {
+            char ch = upper.charAt(i);
+            if (TinyBitmapFont5x7.isSpace(ch)) {
+                cursorX += glyphWidth + spacing;
+                continue;
+            }
+            String[] rows = TinyBitmapFont5x7.rows(ch);
+            if (rows != null) {
+                drawTinyGlyphBitmap(pixels, width, height, cursorX, cursorY, rows, color);
+            }
+            cursorX += glyphWidth + spacing;
+        }
+    }
+
+    private void drawTinyGlyphBitmap(
+            int[] pixels, int width, int height, int x, int y, String[] rows, int color) {
+        for (int row = 0; row < rows.length; row++) {
+            String data = rows[row];
+            for (int column = 0; column < data.length(); column++) {
+                if (data.charAt(column) == '1') {
+                    rasterizer.setPixel(pixels, width, height, x + column, y + row, color);
+                }
+            }
         }
     }
 

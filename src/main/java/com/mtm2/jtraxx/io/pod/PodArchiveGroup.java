@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Searches multiple {@link PodArchive} instances in order (e.g. CDROM.POD then STARTUP.POD) so flight-install
+ * Searches multiple {@link PodArchive} instances in order (e.g. CDROM.POD then STARTUP.POD) so TV-family install
  * assets referenced from a level can be resolved from the usual sidecar containers.
  */
 public final class PodArchiveGroup {

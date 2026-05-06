@@ -11,6 +11,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Detects a Traxx working-file payload embedded after textual SIT preamble and loads it via {@link TxxTrackReader},
+ * merging {@link SitTrackOriginDetector} hints from the preamble and TRAXX magic for {@link TrackDocument.TrackOrigin}.
+ */
 final class EmbeddedTxxTrackLoader {
     private final LoadProgressListener progressListener;
 
@@ -18,6 +22,10 @@ final class EmbeddedTxxTrackLoader {
         this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
     }
 
+    /**
+     * When {@code sitBytes} contains {@code TRAXXV1}/{@code TRAXXV2}, parses the binary tail as TXX and returns a
+     * hydrated document; otherwise returns empty so {@link PodSitTrackLoader} handles classic SIT-only tracks.
+     */
     Optional<TrackDocument> tryLoad(
             PodArchive.Entry sitEntry,
             byte[] sitBytes,

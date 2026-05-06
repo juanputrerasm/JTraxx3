@@ -7,7 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Parses {@code .TNL} tunnel spine files from Terminal Reality flight games.
+ * Parses {@code .TNL} tunnel spine files referenced from TV-family {@code .LVL} terrain slots.
  */
 public final class TunnelNetworkParser {
 

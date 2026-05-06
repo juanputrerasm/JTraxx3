@@ -30,7 +30,17 @@ public final class TrackDocumentLoader {
     }
 
     public TrackLoadResult loadWithReport(Path source, int trackIndex, LoadProgressListener progressListener) throws IOException {
-        TrackImportRequest request = new TrackImportRequest(source, trackIndex, preferences, progressListener);
+        return loadWithReport(source, trackIndex, progressListener, null);
+    }
+
+    /**
+     * @param openedPod when non-null and {@code source} is a {@code .POD}, reuses the in-memory archive from
+     *     {@link OpenedTrackPod#read(Path)} so listing and loading do not parse the file twice.
+     */
+    public TrackLoadResult loadWithReport(
+            Path source, int trackIndex, LoadProgressListener progressListener, OpenedTrackPod openedPod)
+            throws IOException {
+        TrackImportRequest request = new TrackImportRequest(source, trackIndex, preferences, progressListener, openedPod);
         TrackImporter importer = importers.find(source)
                 .orElseThrow(() -> new IllegalArgumentException("Unsupported import source: " + source));
         return importer.importTrack(request).toTrackLoadResult();
