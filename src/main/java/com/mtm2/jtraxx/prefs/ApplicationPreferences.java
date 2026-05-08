@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
  * Portable replacement for registry-backed legacy preferences.
  */
 public record ApplicationPreferences(
+        boolean showHellbenderUndergroundDefObjects,
         Path artFolder,
         Path modelsFolder,
         Path podFolder,
@@ -46,6 +47,7 @@ public record ApplicationPreferences(
         double cameraTurnStep,
         double cameraAcceleration,
         List<Path> recentTrackPaths) {
+    private static final String SHOW_HB_UNDERGROUND_PROPERTY = "jtraxx.showHellbenderUndergroundDefObjects";
 
     private static final Pattern STRING_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(null|\"((?:\\\\.|[^\"])*)\")");
     private static final Pattern NUMBER_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
@@ -53,6 +55,7 @@ public record ApplicationPreferences(
 
     public static ApplicationPreferences defaults() {
         return new ApplicationPreferences(
+                Boolean.getBoolean(SHOW_HB_UNDERGROUND_PROPERTY),
                 null,
                 null,
                 null,
@@ -118,6 +121,7 @@ public record ApplicationPreferences(
     private static ApplicationPreferences parse(String json) {
         ApplicationPreferences d = defaults();
         return new ApplicationPreferences(
+                booleanValue(json, "showHellbenderUndergroundDefObjects", d.showHellbenderUndergroundDefObjects()),
                 pathValue(json, "artFolder", d.artFolder()),
                 pathValue(json, "modelsFolder", d.modelsFolder()),
                 pathValue(json, "podFolder", d.podFolder()),
@@ -164,6 +168,7 @@ public record ApplicationPreferences(
 
     private String toJson() {
         return "{\n"
+                + "  \"showHellbenderUndergroundDefObjects\": " + showHellbenderUndergroundDefObjects + ",\n"
                 + "  \"artFolder\": " + jsonPath(artFolder) + ",\n"
                 + "  \"modelsFolder\": " + jsonPath(modelsFolder) + ",\n"
                 + "  \"podFolder\": " + jsonPath(podFolder) + ",\n"
@@ -229,6 +234,7 @@ public record ApplicationPreferences(
             }
         }
         return new ApplicationPreferences(
+                showHellbenderUndergroundDefObjects,
                 artFolder,
                 modelsFolder,
                 podFolder,
@@ -288,6 +294,7 @@ public record ApplicationPreferences(
             }
         }
         return new ApplicationPreferences(
+                showHellbenderUndergroundDefObjects,
                 artFolder,
                 modelsFolder,
                 podFolder,
@@ -452,5 +459,9 @@ public record ApplicationPreferences(
         } catch (IllegalArgumentException ex) {
             return fallback;
         }
+    }
+
+    public boolean effectiveShowHellbenderUndergroundDefObjects() {
+        return showHellbenderUndergroundDefObjects || Boolean.getBoolean(SHOW_HB_UNDERGROUND_PROPERTY);
     }
 }

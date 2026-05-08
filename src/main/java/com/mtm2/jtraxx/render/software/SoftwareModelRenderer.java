@@ -6,6 +6,7 @@ import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
+import com.mtm2.jtraxx.domain.track.TrackGroundBox;
 import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackModelPolygon;
 import com.mtm2.jtraxx.domain.track.TrackModelVertex;
@@ -19,8 +20,9 @@ import java.util.Map;
 
 final class SoftwareModelRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
-    // HB experiment A: match TV/F3 geometry divisor without changing object placement inputs.
-    private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 256.0f;
+    private static final float HELLBENDER_PLACEMENT_Y_SCALE = 2.0f;
+    // HB meshes are already expanded by MRGL_MAGNIFY during decode, so they need a much larger uniform render divisor.
+    private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 4096.0f;
     private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 256.0f;
     private static final float LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR = 64.0f;
     private static final int MODEL_FILL = 0xFF444444;
@@ -133,6 +135,9 @@ final class SoftwareModelRenderer {
         Map<String, TrackModel> modelsByName = indexModels(document.getModels());
         for (int i = 0; i < document.getBoxes().size(); i++) {
             TrackBox box = document.getBoxes().get(i);
+            if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
+                continue;
+            }
             if (!worldBoundsIntersectScreen(camera, buildBoxPrism(box), width, height)) {
                 continue;
             }
@@ -141,7 +146,7 @@ final class SoftwareModelRenderer {
             boolean missingBin = model != null && model.isMissingPodAsset();
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
                 fillModelBox(
-                        document.getTrackOrigin(),
+                        document,
                         model,
                         box,
                         pixels,
@@ -181,6 +186,9 @@ final class SoftwareModelRenderer {
         Map<String, TrackModel> modelsByName = indexModels(document.getModels());
         for (int i = 0; i < document.getBoxes().size(); i++) {
             TrackBox box = document.getBoxes().get(i);
+            if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
+                continue;
+            }
             if (!worldBoundsIntersectScreen(camera, buildBoxPrism(box), width, height)) {
                 continue;
             }
@@ -197,7 +205,7 @@ final class SoftwareModelRenderer {
             int wireColor = selected ? MODEL_WIREFRAME_SELECTED : MODEL_WIREFRAME;
             if (model != null && model.isGeometryDecoded() && !model.getPolygons().isEmpty()) {
                 drawModelBoxWireframe(
-                        document.getTrackOrigin(),
+                        document,
                         model,
                         box,
                         pixels,
@@ -236,7 +244,7 @@ final class SoftwareModelRenderer {
     }
 
     private void fillModelBox(
-            TrackOrigin trackOrigin,
+            TrackDocument document,
             TrackModel model,
             TrackBox box,
             int[] pixels,
@@ -248,6 +256,7 @@ final class SoftwareModelRenderer {
             Map<String, TrackTexture> modelTexturesByName,
             int[] palette,
             float modelGeometryDivisor) {
+        TrackOrigin trackOrigin = document.getTrackOrigin();
         if (!hasModelGeometry(model)) {
             Vec3[] hull = buildBoxPrism(box);
             if (worldBoundsIntersectScreen(camera, hull, width, height)) {
@@ -264,7 +273,7 @@ final class SoftwareModelRenderer {
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             transformed[i] = transformModelVertex(
-                    trackOrigin, model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
+                    document, model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -346,7 +355,7 @@ final class SoftwareModelRenderer {
     }
 
     private void drawModelBoxWireframe(
-            TrackOrigin trackOrigin,
+            TrackDocument document,
             TrackModel model,
             TrackBox box,
             int[] pixels,
@@ -364,7 +373,7 @@ final class SoftwareModelRenderer {
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             TrackModelVertex vertex = model.getVertices().get(i);
-            transformed[i] = transformModelVertex(trackOrigin, model, box, vertex, anchor, modelGeometryDivisor);
+            transformed[i] = transformModelVertex(document, model, box, vertex, anchor, modelGeometryDivisor);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -383,17 +392,17 @@ final class SoftwareModelRenderer {
     }
 
     private Vec3 transformModelVertex(
-            TrackOrigin trackOrigin,
+            TrackDocument document,
             TrackModel model,
             TrackBox box,
             TrackModelVertex vertex,
             ModelAnchor anchor,
             float geometryDivisor) {
+        TrackOrigin trackOrigin = document.getTrackOrigin();
         float d = geometryDivisor;
-        float magnifyScale = model.getMagnifyScale();
-        float localX = (vertex.x() / d) * magnifyScale - anchor.offsetX();
-        float localY = (vertex.y() / d) * magnifyScale - anchor.offsetY();
-        float localZ = ((vertex.z() / d) * 0.75f) * magnifyScale - anchor.offsetZ();
+        float localX = (vertex.x() / d) - anchor.offsetX();
+        float localY = (vertex.y() / d) - anchor.offsetY();
+        float localZ = ((vertex.z() / d) * 0.75f) - anchor.offsetZ();
 
         Vec3 rotated = rotateY(
                 rotateX(
@@ -401,10 +410,78 @@ final class SoftwareModelRenderer {
                         box.getTheta()),
                 -box.getPhi());
 
-        float worldZ = (float) ((box.getPosition()[2] + (box.getzFraction() / 256.0f)) * ALTITUDE_SCALE);
-        // HB experiment B: apply the same model baseZ correction path used by TV/F3.
-        worldZ += ((model.getBaseZ() / d) * 0.75f) * magnifyScale;
+        float worldZ;
+        if (trackOrigin == TrackOrigin.HELLBENDER) {
+            worldZ = hellbenderWorldZ(document, box);
+        } else {
+            worldZ = (float) ((box.getPosition()[2] + (box.getzFraction() / 256.0f)) * ALTITUDE_SCALE);
+            worldZ += (model.getBaseZ() / d) * 0.75f;
+        }
         return rotated.add(new Vec3(box.getPosition()[0], box.getPosition()[1], worldZ));
+    }
+
+    private static float hellbenderWorldZ(TrackDocument document, TrackBox box) {
+        float placementY = (float) (box.getPosition()[2] + (box.getzFraction() / 256.0f));
+        float scaledPlacementY = placementY * HELLBENDER_PLACEMENT_Y_SCALE;
+        HBGroundBoxHeightMode mode = HBGroundBoxHeightMode.fromSystemProperty();
+        if (mode == HBGroundBoxHeightMode.OFF) {
+            return scaledPlacementY * ALTITUDE_SCALE;
+        }
+        TrackGroundBox groundBox = nearestGroundBox(document, box);
+        if (groundBox == null) {
+            return scaledPlacementY * ALTITUDE_SCALE;
+        }
+        return switch (mode) {
+            case LOWER -> groundBox.getLower() + scaledPlacementY;
+            case MID -> groundBox.getMidZ() + scaledPlacementY;
+            case OFF -> scaledPlacementY * ALTITUDE_SCALE;
+        };
+    }
+
+    private static TrackGroundBox nearestGroundBox(TrackDocument document, TrackBox box) {
+        TrackGroundBox nearest = null;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        float px = box.getPosition()[0];
+        float py = box.getPosition()[1];
+        for (TrackGroundBox groundBox : document.getGroundBoxes()) {
+            double dx = groundBox.getMidX() - px;
+            double dy = groundBox.getMidY() - py;
+            double distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                nearest = groundBox;
+            }
+        }
+        return nearest;
+    }
+
+    private static boolean shouldHideHellbenderUndergroundBox(
+            TrackDocument document, ViewportDefinition viewport, TrackBox box) {
+        return document != null
+                && document.getTrackOrigin() == TrackOrigin.HELLBENDER
+                && box != null
+                && box.isHellbenderUndergroundHidden()
+                && !viewport.showHellbenderUndergroundDefObjects();
+    }
+
+    private enum HBGroundBoxHeightMode {
+        OFF,
+        LOWER,
+        MID;
+
+        private static final String PROPERTY = "jtraxx.hbHeightReferenceExperiment";
+
+        static HBGroundBoxHeightMode fromSystemProperty() {
+            String value = System.getProperty(PROPERTY, "off");
+            if (value == null) {
+                return OFF;
+            }
+            return switch (value.trim().toLowerCase(Locale.ROOT)) {
+                case "lower", "a", "candidate-a" -> LOWER;
+                case "mid", "b", "candidate-b" -> MID;
+                default -> OFF;
+            };
+        }
     }
 
     private ModelAnchor modelAnchor(TrackModel model, float geometryDivisor) {
@@ -412,16 +489,15 @@ final class SoftwareModelRenderer {
             return new ModelAnchor(0.0f, 0.0f, 0.0f);
         }
         float d = geometryDivisor;
-        float magnifyScale = model.getMagnifyScale();
         float minX = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY;
         float minY = Float.POSITIVE_INFINITY;
         float maxY = Float.NEGATIVE_INFINITY;
         float minZ = Float.POSITIVE_INFINITY;
         for (TrackModelVertex vertex : model.getVertices()) {
-            float x = (vertex.x() / d) * magnifyScale;
-            float y = (vertex.y() / d) * magnifyScale;
-            float z = ((vertex.z() / d) * 0.75f) * magnifyScale;
+            float x = vertex.x() / d;
+            float y = vertex.y() / d;
+            float z = (vertex.z() / d) * 0.75f;
             minX = Math.min(minX, x);
             maxX = Math.max(maxX, x);
             minY = Math.min(minY, y);
@@ -434,11 +510,10 @@ final class SoftwareModelRenderer {
     private Vec3 transformBackdropVertex(
             PerspectiveCamera camera, TrackModel model, TrackModelVertex vertex, float geometryDivisor) {
         float d = geometryDivisor;
-        float magnifyScale = model.getMagnifyScale();
         return camera.position().add(new Vec3(
-                (vertex.x() / d) * magnifyScale,
-                (vertex.y() / d) * magnifyScale,
-                (vertex.z() / d) * magnifyScale));
+                vertex.x() / d,
+                vertex.y() / d,
+                vertex.z() / d));
     }
 
     private static float modelVertexGeometryDivisor(TrackDocument document) {

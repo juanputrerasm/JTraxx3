@@ -109,6 +109,10 @@ public final class TvDefLoader {
         }
         List<Placement> placements = parsed.placements();
         Map<Integer, Integer> instantiatedCounts = DEBUG_DEF_DEFINITIONS ? new HashMap<>() : Map.of();
+        Map<NegativeHellbenderPlacementGroupKey, Integer> negativePlacementGroups =
+                DEBUG_DEF_UNDERGROUND_PLACEMENTS && document.getTrackOrigin() == TrackOrigin.HELLBENDER
+                        ? new HashMap<>()
+                        : Map.of();
         if (document.getTrackOrigin() == TrackOrigin.HELLBENDER && DEBUG_DEF_PLACEMENT) {
             logGroundBoxSamples(document);
         }
@@ -150,9 +154,6 @@ public final class TvDefLoader {
             if (DEBUG_DEF_PLACEMENT_HEIGHT && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
                 logHellbenderDefPlacementHeight(document, plIndex, pl.defIndex(), binName, wx, wy, wz, triplet);
             }
-            if (DEBUG_DEF_UNDERGROUND_PLACEMENTS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
-                logHellbenderUndergroundPlacement(document, plIndex, binName, wx, wy, wz, triplet);
-            }
             if (shouldLogDefInspection(pl.defIndex(), plIndex)) {
                 logDefInspectionLine(plIndex, pl.defIndex(), binName, wx, wz, triplet);
             }
@@ -160,6 +161,8 @@ public final class TvDefLoader {
                 box.setFlightDefPlacementIndex(plIndex);
                 box.setFlightDefRawX(wx);
                 box.setFlightDefRawZ(wz);
+                box.setFlightDefFirstPreBinField(def.preBinFields().length > 0 ? def.preBinFields()[0] : 0);
+                box.setHellbenderUndergroundHidden(isHellbenderUndergroundPlacement(wy));
             }
             box.setPosition(triplet);
             box.setTheta((float) (pl.pitch() * TR_ANGLE_TO_RADIANS));
@@ -167,12 +170,35 @@ public final class TvDefLoader {
             box.setPsi((float) (pl.yaw() * TR_ANGLE_TO_RADIANS));
             document.getBoxes().add(box);
             hydrateModelLenient(document, group, modelDecoder, binName, progress);
+            if (DEBUG_DEF_UNDERGROUND_PLACEMENTS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+                TrackModel hydratedModel = findModelByBasename(document, binName);
+                logHellbenderUndergroundPlacement(document, plIndex, pl.defIndex(), def, binName, wx, wy, wz, triplet, hydratedModel);
+                trackNegativeHellbenderPlacementGroup(negativePlacementGroups, pl.defIndex(), def, binName, hydratedModel, wy);
+            }
+            if (DEBUG_DEF_DEFINITIONS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+                TrackModel hydratedModel = findModelByBasename(document, binName);
+                if (shouldLogHellbenderAnchorProbe(binName, plIndex) && hydratedModel != null) {
+                    logHellbenderVisibleModelHeightProbe(
+                            document,
+                            plIndex,
+                            binName,
+                            def.preBinFields().length > 0 ? def.preBinFields()[0] : 0,
+                            wx,
+                            wy,
+                            wz,
+                            triplet,
+                            hydratedModel);
+                }
+            }
             if (DEBUG_DEF_DEFINITIONS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
                 instantiatedCounts.merge(pl.defIndex(), 1, Integer::sum);
             }
         }
         if (DEBUG_DEF_DEFINITIONS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
             logHellbenderDefDefinitions(document, parsed.definitions(), instantiatedCounts);
+        }
+        if (DEBUG_DEF_UNDERGROUND_PLACEMENTS && document.getTrackOrigin() == TrackOrigin.HELLBENDER) {
+            logNegativeHellbenderPlacementGroups(negativePlacementGroups);
         }
     }
 
@@ -539,29 +565,134 @@ public final class TvDefLoader {
     }
 
     private static void logHellbenderUndergroundPlacement(
-            TrackDocument document, int plIndex, String binName, int rawX, int rawY, int rawZ, int[] editor) {
+            TrackDocument document,
+            int plIndex,
+            int defIdx,
+            EnemyDefinition def,
+            String binName,
+            int rawX,
+            int rawY,
+            int rawZ,
+            int[] editor,
+            TrackModel hydratedModel) {
         int cell = ViewportDefinition.GRID_CELL_SIZE;
         int cellX = cell > 0 ? Math.floorDiv(editor[0], cell) : 0;
         int cellY = cell > 0 ? Math.floorDiv(editor[1], cell) : 0;
-        int terrainHeight = document.getTerrain().sampleLegacyHeightWholeAt(cellX, cellY);
-        int finalPosZ = editor[2];
-        int delta = finalPosZ - terrainHeight;
-        if (delta >= 0) {
+        int terrainHeightRaw = document.getTerrain().sampleLegacyHeightWholeAt(cellX, cellY);
+        FractionalTerrainPosition fractionalPosition = fractionalHellbenderTerrainPosition(document, rawX, rawZ);
+        NearestGroundBoxReference nearestGroundBox = nearestGroundBoxReference(document, fractionalPosition);
+        double placementYRawWorld = rawY / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
+        double finalRawY = placementYRawWorld * 2.0;
+        double finalRenderedY = finalRawY * debugAltitudeScale();
+        double terrainHeightRendered = terrainHeightRaw * debugAltitudeScale();
+        double groundUpperRaw = nearestGroundBox.hasGroundBox() ? nearestGroundBox.upperRaw() : Double.NaN;
+        double groundUpperRendered = nearestGroundBox.upperWorldHeight();
+        boolean undergroundVsTerrain = finalRenderedY < terrainHeightRendered;
+        boolean undergroundVsGroundUpper = nearestGroundBox.hasGroundBox() && finalRenderedY < groundUpperRendered;
+        if (!undergroundVsTerrain && !undergroundVsGroundUpper) {
             return;
         }
+        boolean renderedStatus = hydratedModel != null
+                && hydratedModel.isGeometryDecoded()
+                && hydratedModel.getVertices() != null
+                && !hydratedModel.getVertices().isEmpty();
+        int firstPreBinField = def.preBinFields().length > 0 ? def.preBinFields()[0] : 0;
         System.out.printf(
                 Locale.ROOT,
-                "[def-underground] pl=%d bin=%s cellXY=(%d,%d) finalPosZ=%d terrainHeight=%d delta=%d rawXYZ=(%d,%d,%d)%n",
+                "[def-underground] pl=%d defIdx=%d bin=%s preBinFields=[%s] firstPreBinField=%d category=%s"
+                        + " rawXYZ=(%d,%d,%d)"
+                        + " finalY(raw=%.6f,rendered=%.6f)"
+                        + " terrainAtCell(raw=%d,rendered=%.6f)"
+                        + " groundBoxUpperAtCell(raw=%s,rendered=%s)"
+                        + " stillUnderground(terrain=%s,groundUpper=%s)"
+                        + " instantiated=%s rendered=%s cellXY=(%d,%d)%n",
                 plIndex,
+                defIdx,
                 binName,
-                cellX,
-                cellY,
-                finalPosZ,
-                terrainHeight,
-                delta,
+                def.preBinFieldsCsv(),
+                firstPreBinField,
+                hellbenderDefFieldCategory(firstPreBinField),
                 rawX,
                 rawY,
-                rawZ);
+                rawZ,
+                finalRawY,
+                finalRenderedY,
+                terrainHeightRaw,
+                terrainHeightRendered,
+                nearestGroundBox.hasGroundBox() ? String.format(Locale.ROOT, "%.6f", groundUpperRaw) : "missing",
+                nearestGroundBox.hasGroundBox() ? String.format(Locale.ROOT, "%.6f", groundUpperRendered) : "missing",
+                undergroundVsTerrain ? "yes" : "no",
+                undergroundVsGroundUpper ? "yes" : "no",
+                "yes",
+                renderedStatus ? "yes" : "no",
+                cellX,
+                cellY);
+    }
+
+    private static boolean isHellbenderUndergroundPlacement(int rawY) {
+        double placementYRawWorld = rawY / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
+        double finalRawY = placementYRawWorld * 2.0;
+        return finalRawY < 0.0;
+    }
+
+    private static void trackNegativeHellbenderPlacementGroup(
+            Map<NegativeHellbenderPlacementGroupKey, Integer> groups,
+            int defIdx,
+            EnemyDefinition def,
+            String binName,
+            TrackModel hydratedModel,
+            int rawY) {
+        if (groups.isEmpty()) {
+            return;
+        }
+        double placementYRawWorld = rawY / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
+        double finalRawY = placementYRawWorld * 2.0;
+        if (finalRawY >= 0.0) {
+            return;
+        }
+        int firstPreBinField = def.preBinFields().length > 0 ? def.preBinFields()[0] : 0;
+        boolean rendered = hydratedModel != null
+                && hydratedModel.isGeometryDecoded()
+                && hydratedModel.getVertices() != null
+                && !hydratedModel.getVertices().isEmpty();
+        NegativeHellbenderPlacementGroupKey key = new NegativeHellbenderPlacementGroupKey(
+                defIdx,
+                binName,
+                def.preBinFieldsCsv(),
+                firstPreBinField,
+                hellbenderDefFieldCategory(firstPreBinField),
+                rendered);
+        groups.merge(key, 1, Integer::sum);
+    }
+
+    private static void logNegativeHellbenderPlacementGroups(Map<NegativeHellbenderPlacementGroupKey, Integer> groups) {
+        if (groups.isEmpty()) {
+            System.out.println("[def-underground-summary] negativeRawYPlacements=0");
+            return;
+        }
+        groups.entrySet().stream()
+                .sorted((a, b) -> {
+                    int byCount = Integer.compare(b.getValue(), a.getValue());
+                    if (byCount != 0) {
+                        return byCount;
+                    }
+                    return Integer.compare(a.getKey().defIdx(), b.getKey().defIdx());
+                })
+                .forEach(entry -> {
+                    NegativeHellbenderPlacementGroupKey key = entry.getKey();
+                    System.out.printf(
+                            Locale.ROOT,
+                            "[def-underground-summary] defIdx=%d bin=%s preBinFields=[%s] firstPreBinField=%d"
+                                    + " category=%s rendered=%s placementCount=%d"
+                                    + " localHints=strength0SkippedAtLoad,noOtherPlacementFlagParsed%n",
+                            key.defIdx(),
+                            key.binName(),
+                            key.preBinFieldsCsv(),
+                            key.firstPreBinField(),
+                            key.category(),
+                            key.rendered() ? "yes" : "no",
+                            entry.getValue());
+                });
     }
 
     private static void logHellbenderDefDefinitions(
@@ -576,16 +707,21 @@ public final class TvDefLoader {
             }
             EnemyDefinition def = definitions.get(defIndex);
             String selectedBin = def.binForHydration();
+            int firstPreBinField = def.preBinFields().length > 0 ? def.preBinFields()[0] : 0;
+            String inferredCategory = inferHellbenderDefCategory(def, selectedBin);
             TrackModel model = findModelByBasename(document, selectedBin);
             ModelBounds bounds = model != null ? ModelBounds.from(model) : null;
+            TrackModel.VertexBounds rawBounds = model != null ? model.getRawVertexBounds() : null;
             String renderSummary;
             if (bounds == null) {
                 renderSummary = String.format(
                         Locale.ROOT,
-                        "geometryDivisor=%.1f altitudeScale=%.1f baseZCorrectionApplied=%s localZScale=0.75 noDecodedMesh",
+                        "geometryDivisor=%.1f altitudeScale=%.1f baseZCorrectionApplied=%s magnifyPower=%d magnifyScale=%.6f localZScale=0.75 noDecodedMesh",
                         geometryDivisor,
                         altitudeScale,
-                        baseZCorrectionApplied ? "yes" : "no");
+                        baseZCorrectionApplied ? "yes" : "no",
+                        model != null ? model.getMagnifyPower() : 65536,
+                        model != null ? model.getMagnifyScale() : 1.0f);
             } else {
                 float renderedSpanX = (bounds.maxX() - bounds.minX()) / geometryDivisor;
                 float renderedSpanY = (bounds.maxY() - bounds.minY()) / geometryDivisor;
@@ -594,26 +730,34 @@ public final class TvDefLoader {
                 renderSummary = String.format(
                         Locale.ROOT,
                         "geometryDivisor=%.1f altitudeScale=%.1f baseZCorrectionApplied=%s baseZCorrection=%.6f"
-                                + " localZScale=0.75 renderedSpanXYZ=(%.6f,%.6f,%.6f)",
+                                + " magnifyPower=%d magnifyScale=%.6f localZScale=0.75 renderedSpanXYZ=(%.6f,%.6f,%.6f)",
                         geometryDivisor,
                         altitudeScale,
                         baseZCorrectionApplied ? "yes" : "no",
                         baseZCorrection,
+                        model.getMagnifyPower(),
+                        model.getMagnifyScale(),
                         renderedSpanX,
                         renderedSpanY,
                         renderedSpanZ);
             }
             System.out.printf(
                     Locale.ROOT,
-                    "[def-definition] defIdx=%d complex=%s simple=%s selected=%s preBinFields=[%s] instantiated=%d mesh=%s render=%s%n",
+                    "[def-definition] defIdx=%d complex=%s simple=%s selected=%s preBinFields=[%s] firstPreBinField=%d"
+                            + " instantiated=%d inferredCategory=%s mesh=%s render=%s%n",
                     defIndex,
                     def.complexAsset(),
                     def.simpleAsset(),
                     selectedBin,
                     def.preBinFieldsCsv(),
+                    firstPreBinField,
                     instantiated,
+                    inferredCategory,
                     bounds != null ? bounds.describe() : "missing",
                     renderSummary);
+            if (isHellbenderScaleProbeModel(selectedBin) && model != null) {
+                logHellbenderScaleProbe(selectedBin, model, rawBounds, bounds, geometryDivisor);
+            }
         }
     }
 
@@ -631,8 +775,11 @@ public final class TvDefLoader {
      * Mirrors the current renderer-only geometry divisor choice for debug output without affecting runtime behavior.
      */
     private static float debugModelGeometryDivisor(TrackOrigin trackOrigin) {
-        if (trackOrigin == TrackOrigin.TERMINAL_VELOCITY || trackOrigin == TrackOrigin.HELLBENDER) {
+        if (trackOrigin == TrackOrigin.TERMINAL_VELOCITY) {
             return 256.0f;
+        }
+        if (trackOrigin == TrackOrigin.HELLBENDER) {
+            return 4096.0f;
         }
         return 64.0f;
     }
@@ -644,7 +791,293 @@ public final class TvDefLoader {
 
     /** Mirrors the current renderer behavior for whether {@code baseZ} contributes to world Z. */
     private static boolean debugBaseZCorrectionApplied(TrackOrigin trackOrigin) {
-        return true;
+        return trackOrigin != TrackOrigin.HELLBENDER;
+    }
+
+    private static boolean isHellbenderScaleProbeModel(String modelName) {
+        String key = TrackDocument.modelBasenameKey(modelName);
+        return "MOGRAD2.BIN".equals(key) || "MCEILGUN.BIN".equals(key);
+    }
+
+    private static boolean shouldLogHellbenderAnchorProbe(String modelName, int placementIndex) {
+        String key = TrackDocument.modelBasenameKey(modelName);
+        if ("MOGRAD2.BIN".equals(key)) {
+            return placementIndex == 75 || placementIndex == 76;
+        }
+        if ("MCEILGUN.BIN".equals(key)) {
+            return placementIndex == 184 || placementIndex == 185;
+        }
+        return false;
+    }
+
+    private static String inferHellbenderDefCategory(EnemyDefinition def, String selectedBin) {
+        int firstField = def.preBinFields().length > 0 ? def.preBinFields()[0] : 0;
+        String upperComplex = def.complexAsset() == null ? "" : def.complexAsset().toUpperCase(Locale.ROOT);
+
+        boolean spriteProxy = upperComplex.endsWith(".TXT");
+        String fieldHint = switch (firstField) {
+            case 9 -> "field9-static-like";
+            case 53, 58, 59, 60 -> "field-mobile-like";
+            case 10 -> "field10-mixed";
+            case 0, 17, 47 -> "field-scenery-mixed";
+            default -> "field-unknown";
+        };
+
+        String proxyHint = spriteProxy ? "spriteProxy" : "meshComplex";
+        return "metadata-only? " + fieldHint + " " + proxyHint;
+    }
+
+    private static void logHellbenderScaleProbe(
+            String selectedBin,
+            TrackModel model,
+            TrackModel.VertexBounds rawBounds,
+            ModelBounds magnifiedBounds,
+            float geometryDivisor) {
+        String rawSummary = rawBounds != null ? rawBounds.describe() : "missing";
+        String magnifiedSummary = magnifiedBounds != null ? magnifiedBounds.describe() : "missing";
+        float renderedSpanX = 0.0f;
+        float renderedSpanY = 0.0f;
+        float renderedSpanZ = 0.0f;
+        if (magnifiedBounds != null) {
+            renderedSpanX = (magnifiedBounds.maxX() - magnifiedBounds.minX()) / geometryDivisor;
+            renderedSpanY = (magnifiedBounds.maxY() - magnifiedBounds.minY()) / geometryDivisor;
+            renderedSpanZ = ((magnifiedBounds.maxZ() - magnifiedBounds.minZ()) / geometryDivisor) * 0.75f;
+        }
+        System.out.printf(
+                Locale.ROOT,
+                "[hb-scale] model=%s rawBoundsBeforeMagnify=%s boundsAfterMagnify=%s finalRenderedSpanXYZ=(%.6f,%.6f,%.6f)"
+                        + " geometryDivisor=%.1f magnifyPower=%d magnifyScale=%.6f%n",
+                selectedBin,
+                rawSummary,
+                magnifiedSummary,
+                renderedSpanX,
+                renderedSpanY,
+                renderedSpanZ,
+                geometryDivisor,
+                model.getMagnifyPower(),
+                model.getMagnifyScale());
+    }
+
+    private static void logHellbenderVisibleModelHeightProbe(
+            TrackDocument document,
+            int placementIndex,
+            String binName,
+            int firstPreBinField,
+            int rawX,
+            int rawY,
+            int rawZ,
+            int[] triplet,
+            TrackModel model) {
+        ModelBounds bounds = ModelBounds.from(model);
+        if (bounds == null) {
+            return;
+        }
+        int cell = ViewportDefinition.GRID_CELL_SIZE;
+        int cellX = cell > 0 ? Math.floorDiv(triplet[0], cell) : 0;
+        int cellY = cell > 0 ? Math.floorDiv(triplet[1], cell) : 0;
+        int terrainHeightLegacy = document.getTerrain().sampleLegacyHeightWholeAt(cellX, cellY);
+        FractionalTerrainPosition fractionalPosition = fractionalHellbenderTerrainPosition(document, rawX, rawZ);
+        double interpolatedTerrainLegacy = bilinearTerrainHeightLegacy(document, fractionalPosition);
+        NearestGroundBoxReference nearestGroundBox = nearestGroundBoxReference(document, fractionalPosition);
+        float geometryDivisor = debugModelGeometryDivisor(document.getTrackOrigin());
+        double placementY = rawY / HellbenderFlightTerrainDefMapper.DEF_FIXED_DIVISOR;
+        float placementYScaled = (float) (placementY * debugAltitudeScale());
+        float modelMinZAfterMagnify = bounds.minZ();
+        float modelMaxZAfterMagnify = bounds.maxZ();
+        float renderedMinZAfterMagnify = (modelMinZAfterMagnify / geometryDivisor) * 0.75f;
+        float renderedMaxZAfterMagnify = (modelMaxZAfterMagnify / geometryDivisor) * 0.75f;
+        float baseZCorrection = debugBaseZCorrectionApplied(document.getTrackOrigin())
+                ? (model.getBaseZ() / geometryDivisor) * 0.75f
+                : 0.0f;
+        float renderedBottomRelativeToAnchor = baseZCorrection;
+        float finalRenderedAnchorZ = triplet[2] * debugAltitudeScale();
+        float finalBottomHeight = (triplet[2] * debugAltitudeScale()) + renderedBottomRelativeToAnchor;
+        float terrainHeightWorld = terrainHeightLegacy * debugAltitudeScale();
+        System.out.printf(
+                Locale.ROOT,
+                "[hb-anchor] model=%s pl=%d placementYRawWorld=%.6f finalRenderedAnchorZ=%.6f"
+                        + " localMinMaxZAfterMagnify=(%.6f,%.6f)"
+                        + " renderedLocalMinMaxZ=(%.6f,%.6f)"
+                        + " renderedBottomRelativeToAnchor=%.6f"
+                        + " finalRenderedBottomZ=%.6f"
+                        + " terrainHeightAtCell=%.6f"
+                        + " groundBoxHeightAtCell=%s"
+                        + " cellXY=(%d,%d)"
+                        + " fractionalCellXY=(%.6f,%.6f)"
+                        + " firstPreBinField=%d category=%s%n",
+                binName,
+                placementIndex,
+                placementY,
+                finalRenderedAnchorZ,
+                modelMinZAfterMagnify,
+                modelMaxZAfterMagnify,
+                renderedMinZAfterMagnify,
+                renderedMaxZAfterMagnify,
+                renderedBottomRelativeToAnchor,
+                finalBottomHeight,
+                terrainHeightWorld,
+                nearestGroundBox.cellHeightSummary(),
+                cellX,
+                cellY,
+                fractionalPosition.cellX(),
+                fractionalPosition.cellY(),
+                firstPreBinField,
+                hellbenderDefFieldCategory(firstPreBinField));
+    }
+
+    private static FractionalTerrainPosition fractionalHellbenderTerrainPosition(TrackDocument document, int rawX, int rawZ) {
+        int terrainCells = Math.max(1, document.terrainGridCells());
+        double worldX = HellbenderFlightTerrainDefMapper.defXToWorldX(rawX);
+        double worldZ = HellbenderFlightTerrainDefMapper.defZToWorldZ(rawZ);
+        double cellCoordX = wrapTerrainCellCoordinate(worldX / HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE, terrainCells);
+        double cellCoordY = wrapTerrainCellCoordinate(worldZ / HellbenderFlightTerrainDefMapper.GROUND_XZ_SCALE, terrainCells);
+        return new FractionalTerrainPosition(cellCoordX, cellCoordY, cellCoordX * ViewportDefinition.GRID_CELL_SIZE, cellCoordY * ViewportDefinition.GRID_CELL_SIZE);
+    }
+
+    private static double wrapTerrainCellCoordinate(double cellCoord, int terrainCells) {
+        return cellCoord - Math.floor(cellCoord / terrainCells) * terrainCells;
+    }
+
+    private static double bilinearTerrainHeightLegacy(TrackDocument document, FractionalTerrainPosition position) {
+        int grid = Math.max(1, document.terrainGridCells());
+        double x = position.cellX();
+        double y = position.cellY();
+        int x0 = floorMod((int) Math.floor(x), grid);
+        int y0 = floorMod((int) Math.floor(y), grid);
+        int x1 = floorMod(x0 + 1, grid);
+        int y1 = floorMod(y0 + 1, grid);
+        double fx = x - Math.floor(x);
+        double fy = y - Math.floor(y);
+
+        double h00 = document.getTerrain().sampleLegacyHeightWholeAt(x0, y0);
+        double h10 = document.getTerrain().sampleLegacyHeightWholeAt(x1, y0);
+        double h01 = document.getTerrain().sampleLegacyHeightWholeAt(x0, y1);
+        double h11 = document.getTerrain().sampleLegacyHeightWholeAt(x1, y1);
+        double hx0 = h00 + (h10 - h00) * fx;
+        double hx1 = h01 + (h11 - h01) * fx;
+        return hx0 + (hx1 - hx0) * fy;
+    }
+
+    private static NearestGroundBoxReference nearestGroundBoxReference(TrackDocument document, FractionalTerrainPosition position) {
+        double px = position.editorX();
+        double py = position.editorY();
+        com.mtm2.jtraxx.domain.track.TrackGroundBox nearest = null;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        for (var groundBox : document.getGroundBoxes()) {
+            double dx = groundBox.getMidX() - px;
+            double dy = groundBox.getMidY() - py;
+            double distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                nearest = groundBox;
+            }
+        }
+        if (nearest == null) {
+            return NearestGroundBoxReference.missing();
+        }
+        return NearestGroundBoxReference.of(
+                nearest.getX(),
+                nearest.getY(),
+                nearest.getLower(),
+                nearest.getUpper(),
+                nearest.getMidZ(),
+                Math.sqrt(bestDistSq),
+                debugAltitudeScale());
+    }
+
+    private static String hellbenderDefFieldCategory(int firstPreBinField) {
+        if (firstPreBinField == 10 || firstPreBinField >= 53) {
+            return "dynamic-like";
+        }
+        if (firstPreBinField == 0 || firstPreBinField == 9) {
+            return "static-like";
+        }
+        return "unknown";
+    }
+
+    private static int floorMod(int value, int modulus) {
+        int result = value % modulus;
+        return result < 0 ? result + modulus : result;
+    }
+
+    private record FractionalTerrainPosition(double cellX, double cellY, double editorX, double editorY) {}
+
+    private record NegativeHellbenderPlacementGroupKey(
+            int defIdx,
+            String binName,
+            String preBinFieldsCsv,
+            int firstPreBinField,
+            String category,
+            boolean rendered) {}
+
+    private record NearestGroundBoxReference(
+            boolean hasGroundBox,
+            int cellX,
+            int cellY,
+            int lowerRaw,
+            int upperRaw,
+            int midRaw,
+            double lowerWorldHeight,
+            double upperWorldHeight,
+            double midWorldHeight,
+            double distancePixels) {
+        static NearestGroundBoxReference missing() {
+            return new NearestGroundBoxReference(false, 0, 0, 0, 0, 0, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
+        }
+
+        static NearestGroundBoxReference of(
+                int cellX,
+                int cellY,
+                int lowerLegacy,
+                int upperLegacy,
+                int midLegacy,
+                double distancePixels,
+                float altitudeScale) {
+            return new NearestGroundBoxReference(
+                    true,
+                    cellX,
+                    cellY,
+                    lowerLegacy,
+                    upperLegacy,
+                    midLegacy,
+                    lowerLegacy * altitudeScale,
+                    upperLegacy * altitudeScale,
+                    midLegacy * altitudeScale,
+                    distancePixels);
+        }
+
+        String describe() {
+            if (!hasGroundBox) {
+                return "missing";
+            }
+            return String.format(
+                    Locale.ROOT,
+                    "cell=(%d,%d) raw(lower=%d,upper=%d,midZ=%d) rendered(lower=%.6f,upper=%.6f,midZ=%.6f) distPx=%.3f",
+                    cellX,
+                    cellY,
+                    lowerRaw,
+                    upperRaw,
+                    midRaw,
+                    lowerWorldHeight,
+                    upperWorldHeight,
+                    midWorldHeight,
+                    distancePixels);
+        }
+
+        String cellHeightSummary() {
+            if (!hasGroundBox) {
+                return "missing";
+            }
+            return String.format(
+                    Locale.ROOT,
+                    "raw(lower=%d,upper=%d,midZ=%d) rendered(lower=%.6f,upper=%.6f,midZ=%.6f)",
+                    lowerRaw,
+                    upperRaw,
+                    midRaw,
+                    lowerWorldHeight,
+                    upperWorldHeight,
+                    midWorldHeight);
+        }
     }
 
     private record ModelBounds(int vertexCount, int baseZ, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {

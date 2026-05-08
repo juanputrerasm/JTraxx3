@@ -36,6 +36,10 @@ public final class TrackBox {
     /** Raw DEF horizontal coordinates from the placement line (for map debug overlays). */
     private int flightDefRawX;
     private int flightDefRawZ;
+    /** Hellbender / TV DEF: first integer before the BIN fields on the source definition line, or 0 if unknown. */
+    private int flightDefFirstPreBinField;
+    /** Hellbender-only: authored underground DEF placement hidden in normal editor view unless explicitly enabled. */
+    private boolean hellbenderUndergroundHidden;
 
     public int[] getPosition() {
         return position;
@@ -259,6 +263,22 @@ public final class TrackBox {
 
     public void setFlightDefRawZ(int flightDefRawZ) {
         this.flightDefRawZ = flightDefRawZ;
+    }
+
+    public int getFlightDefFirstPreBinField() {
+        return flightDefFirstPreBinField;
+    }
+
+    public void setFlightDefFirstPreBinField(int flightDefFirstPreBinField) {
+        this.flightDefFirstPreBinField = flightDefFirstPreBinField;
+    }
+
+    public boolean isHellbenderUndergroundHidden() {
+        return hellbenderUndergroundHidden;
+    }
+
+    public void setHellbenderUndergroundHidden(boolean hellbenderUndergroundHidden) {
+        this.hellbenderUndergroundHidden = hellbenderUndergroundHidden;
     }
 }
 

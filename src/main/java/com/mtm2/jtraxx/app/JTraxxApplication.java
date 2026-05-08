@@ -273,6 +273,7 @@ public final class JTraxxApplication {
                             -1,
                             ViewportDefinition.TerrainGridExtentMode.SQUARE_WORLD_AABB,
                             true,
+                            false,
                             1.0f,
                             0)
                     : ViewportDefinition.fullTrack(options.renderWidth(), options.renderHeight());
@@ -472,5 +473,4 @@ public final class JTraxxApplication {
         return value;
     }
 }
-
 

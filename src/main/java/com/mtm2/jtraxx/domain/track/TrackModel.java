@@ -4,12 +4,29 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class TrackModel {
+    public record VertexBounds(int vertexCount, int baseZ, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        public String describe() {
+            return String.format(
+                    java.util.Locale.ROOT,
+                    "vertexCount=%d baseZ=%d boundsX=%d..%d boundsY=%d..%d boundsZ=%d..%d",
+                    vertexCount,
+                    baseZ,
+                    minX,
+                    maxX,
+                    minY,
+                    maxY,
+                    minZ,
+                    maxZ);
+        }
+    }
+
     private String name;
     private byte[] data;
     private int baseZ;
     private int magnifyPower = 65536;
     private String format = "UNKNOWN";
     private boolean geometryDecoded;
+    private VertexBounds rawVertexBounds;
     private String animatedTexturesSpec;
     private final List<String> animatedTextureNames = new ArrayList<>();
     private final List<TrackModelVertex> vertices = new ArrayList<>();
@@ -51,7 +68,11 @@ public final class TrackModel {
     }
 
     public float getMagnifyScale() {
-        return magnifyPower / 65536.0f;
+        if (magnifyPower <= 0) {
+            return 1.0f;
+        }
+        long scaleQ16 = ((long) Integer.MAX_VALUE / magnifyPower) * 2L;
+        return scaleQ16 / 65536.0f;
     }
 
     public String getFormat() {
@@ -68,6 +89,14 @@ public final class TrackModel {
 
     public void setGeometryDecoded(boolean geometryDecoded) {
         this.geometryDecoded = geometryDecoded;
+    }
+
+    public VertexBounds getRawVertexBounds() {
+        return rawVertexBounds;
+    }
+
+    public void setRawVertexBounds(VertexBounds rawVertexBounds) {
+        this.rawVertexBounds = rawVertexBounds;
     }
 
     public String getAnimatedTexturesSpec() {

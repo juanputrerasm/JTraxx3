@@ -4,6 +4,7 @@ package com.mtm2.jtraxx.render.api;
  * Viewport parameters shared across render backends.
  */
 public record ViewportDefinition(
+        boolean showHellbenderUndergroundDefObjects,
         int width,
         int height,
         ProjectionMode projectionMode,
@@ -47,6 +48,7 @@ public record ViewportDefinition(
 
     public ViewportDefinition(int width, int height) {
         this(
+                false,
                 width,
                 height,
                 ProjectionMode.TOP_DOWN,
@@ -115,6 +117,7 @@ public record ViewportDefinition(
                 -1,
                 TerrainGridExtentMode.SQUARE_WORLD_AABB,
                 true,
+                false,
                 1.0f,
                 0);
     }
@@ -141,6 +144,7 @@ public record ViewportDefinition(
             int selectedBoxIndex,
             TerrainGridExtentMode terrainGridExtentMode,
             boolean showColliderBoxes,
+            boolean showHellbenderUndergroundDefObjects,
             float displayGamma,
             int flightTerrainTextureRotationQuarterTurns) {
         int visibleWorldWidth = Math.max(GRID_CELL_SIZE, visibleGridSpan * GRID_CELL_SIZE);
@@ -148,6 +152,7 @@ public record ViewportDefinition(
                 GRID_CELL_SIZE,
                 Math.round(visibleWorldWidth * (Math.max(1, height) / (float) Math.max(1, width))));
         return new ViewportDefinition(
+                showHellbenderUndergroundDefObjects,
                 width,
                 height,
                 ProjectionMode.TOP_DOWN,
@@ -222,6 +227,7 @@ public record ViewportDefinition(
                 terrainMeshStep,
                 TerrainGridExtentMode.SQUARE_WORLD_AABB,
                 true,
+                false,
                 1.0f,
                 0);
     }
@@ -253,9 +259,11 @@ public record ViewportDefinition(
             int terrainMeshStep,
             TerrainGridExtentMode terrainGridExtentMode,
             boolean showColliderBoxes,
+            boolean showHellbenderUndergroundDefObjects,
             float displayGamma,
             int flightTerrainTextureRotationQuarterTurns) {
         return new ViewportDefinition(
+                showHellbenderUndergroundDefObjects,
                 width,
                 height,
                 ProjectionMode.PERSPECTIVE,

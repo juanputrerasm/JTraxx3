@@ -93,7 +93,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
         overlayRenderer.renderCoursesTopDown(document, viewport, pixels, width, height, projection);
         if (viewport.showObjects()) {
             overlayRenderer.drawBoxesTopDown(
-                    document, document.getBoxes(), pixels, width, height, projection, viewport.selectedBoxIndex());
+                    document, viewport, document.getBoxes(), pixels, width, height, projection, viewport.selectedBoxIndex());
             overlayRenderer.drawTrucksTopDown(document.getTrucks(), pixels, width, height, projection);
         }
         if (viewport.showGroundBoxes()) {
@@ -174,6 +174,5 @@ public final class SoftwareMapRenderer implements MapRenderer {
     }
 
 }
-
 
 

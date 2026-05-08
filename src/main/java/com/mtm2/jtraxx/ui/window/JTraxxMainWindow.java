@@ -43,6 +43,7 @@ import com.mtm2.jtraxx.ui.panel.UiImageSupport;
 import com.mtm2.jtraxx.prefs.ApplicationPreferences;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
+import com.mtm2.jtraxx.render.software.GroundBoxPickSupport;
 import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
 import com.mtm2.jtraxx.ui.action.MainMenuBuilder;
 import com.mtm2.jtraxx.ui.action.MainToolbarBuilder;
@@ -125,7 +126,9 @@ import javax.swing.filechooser.FileNameExtensionFilter;
  */
 public final class JTraxxMainWindow extends JFrame {
     private static final String APP_NAME = "JTraxx";
-    private static final String APP_VERSION = "0.6.5";
+    private static final String APP_VERSION = "0.6.6";
+    /** Max screen distance² for 3D ground-box hit (slightly generous for prism edges). */
+    private static final int GROUND_BOX_PICK_MAX_DIST_SQ = 55 * 55;
     /** Fallback render size when the viewport panel has not been laid out yet. */
     private static final int DEFAULT_VIEWPORT_WIDTH = 1024;
     private static final int DEFAULT_VIEWPORT_HEIGHT = 768;
@@ -161,6 +164,7 @@ public final class JTraxxMainWindow extends JFrame {
     private final JCheckBox showModelGridCheckBox = new JCheckBox("Model grid", true);
     private final JCheckBox showGroundBoxGridCheckBox = new JCheckBox("Ground box grid", true);
     private final JCheckBox showColliderBoxesCheckBox = new JCheckBox("Collider boxes (purple)", true);
+    private boolean showHellbenderUndergroundDefObjects;
     private final JCheckBox showWaterCheckBox = new JCheckBox("Water", true);
     private boolean showSelectionText = true;
     private boolean showViewportCoordinateLabel = true;
@@ -741,6 +745,7 @@ public final class JTraxxMainWindow extends JFrame {
             Path sitFolder,
             Path soundFolder) {
         return new ApplicationPreferences(
+                showHellbenderUndergroundDefObjects,
                 artFolder,
                 modelsFolder,
                 podFolder,
@@ -2240,6 +2245,8 @@ public final class JTraxxMainWindow extends JFrame {
         JCheckBox dialogShowWater = new JCheckBox("Water", showWaterCheckBox.isSelected());
         JCheckBox dialogShowBackdrop = new JCheckBox("Backdrop", showBackdrop);
         JCheckBox dialogShowColliderBoxes = new JCheckBox("Collider boxes", showColliderBoxesCheckBox.isSelected());
+        JCheckBox dialogShowHellbenderUnderground =
+                new JCheckBox("Show Hellbender underground DEF objects", preferences.effectiveShowHellbenderUndergroundDefObjects());
         JPanel waterStylePanel = new JPanel();
         waterStylePanel.setLayout(new BoxLayout(waterStylePanel, BoxLayout.Y_AXIS));
         waterStylePanel.setBorder(BorderFactory.createTitledBorder("Water (when enabled above)"));
@@ -2298,6 +2305,7 @@ public final class JTraxxMainWindow extends JFrame {
         viewPanel.add(waterStylePanel);
         viewPanel.add(dialogShowBackdrop);
         viewPanel.add(dialogShowColliderBoxes);
+        viewPanel.add(dialogShowHellbenderUnderground);
         gammaPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         viewPanel.add(gammaPanel);
         gridExtentPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -2383,6 +2391,7 @@ public final class JTraxxMainWindow extends JFrame {
                     : ViewportDefinition.WaterRenderStyle.TEXTURED_TINT;
             showBackdrop = dialogShowBackdrop.isSelected();
             showColliderBoxesCheckBox.setSelected(dialogShowColliderBoxes.isSelected());
+            showHellbenderUndergroundDefObjects = dialogShowHellbenderUnderground.isSelected();
             displayGamma = dialogGammaSlider.getValue() / 100.0f;
             terrainGridExtentMode = dialogGridCircle.isSelected()
                     ? ViewportDefinition.TerrainGridExtentMode.CIRCULAR_XY_RADIUS
@@ -3110,11 +3119,18 @@ public final class JTraxxMainWindow extends JFrame {
         if (currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES || currentEditorMode() == ViewportDefinition.EditorMode.FULL) {
             for (int i = 0; i < currentDocument.getGroundBoxes().size(); i++) {
                 TrackGroundBox groundBox = currentDocument.getGroundBoxes().get(i);
-                int[] position = new int[] { groundBox.getMidX(), groundBox.getMidY(), groundBox.getMidZ() };
-                best = nearerPick(best, projectPick(viewport, "groundBox:" + i, "Ground Box #" + i, position, frameX, frameY));
+                int distSq = GroundBoxPickSupport.screenPickDistanceSquared(viewport, groundBox, frameX, frameY);
+                if (distSq == GroundBoxPickSupport.UNPICKABLE) {
+                    continue;
+                }
+                best = nearerPick(best, new PickResult("groundBox:" + i, "Ground Box #" + i, distSq));
             }
         }
-        return best != null && best.distanceSquared() <= 18 * 18 ? best : null;
+        if (best == null) {
+            return null;
+        }
+        int maxDistSq = best.selectionKey().startsWith("groundBox:") ? GROUND_BOX_PICK_MAX_DIST_SQ : 18 * 18;
+        return best.distanceSquared() <= maxDistSq ? best : null;
     }
 
     private CourseSegmentPick pickCourseSegment(ViewportDefinition viewport, int frameX, int frameY) {
@@ -4344,6 +4360,7 @@ public final class JTraxxMainWindow extends JFrame {
                     selectedBoxIndex,
                     terrainGridExtentMode,
                     showColliderBoxesCheckBox.isSelected(),
+                    preferences.effectiveShowHellbenderUndergroundDefObjects(),
                     displayGamma,
                     defaultFlightTerrainTextureRotationQuarterTurns());
         }
@@ -4376,6 +4393,7 @@ public final class JTraxxMainWindow extends JFrame {
                 1,
                 terrainGridExtentMode,
                 showColliderBoxesCheckBox.isSelected(),
+                preferences.effectiveShowHellbenderUndergroundDefObjects(),
                 displayGamma,
                     defaultFlightTerrainTextureRotationQuarterTurns());
     }
@@ -4953,17 +4971,19 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void updateGroundBoxToolPanelFromSelection() {
         TrackGroundBox groundBox = selectedGroundBox();
-        boolean enabled = groundBox != null;
         syncingGroundBoxPanel = true;
-        groundBoxPaintFaceCheckBox.setEnabled(enabled);
-        groundBoxPaintSidesCheckBox.setEnabled(enabled);
-        groundBoxPaintTopBottomCheckBox.setEnabled(enabled);
-        groundBoxPaintAllCheckBox.setEnabled(enabled);
-        groundBoxTopSpinner.setEnabled(enabled);
-        groundBoxBottomSpinner.setEnabled(enabled);
+        groundBoxPaintFaceCheckBox.setEnabled(true);
+        groundBoxPaintSidesCheckBox.setEnabled(true);
+        groundBoxPaintTopBottomCheckBox.setEnabled(true);
+        groundBoxPaintAllCheckBox.setEnabled(true);
+        groundBoxTopSpinner.setEnabled(true);
+        groundBoxBottomSpinner.setEnabled(true);
         if (groundBox != null) {
             groundBoxTopSpinner.setValue(groundBox.getUpper());
             groundBoxBottomSpinner.setValue(groundBox.getLower());
+        } else {
+            groundBoxTopSpinner.setValue(0);
+            groundBoxBottomSpinner.setValue(0);
         }
         syncingGroundBoxPanel = false;
     }
@@ -5197,6 +5217,7 @@ public final class JTraxxMainWindow extends JFrame {
         showWaterCheckBox.setSelected(preferences.showWater());
         showBackdrop = preferences.showBackdrop();
         showColliderBoxesCheckBox.setSelected(preferences.showColliderBoxes());
+        showHellbenderUndergroundDefObjects = preferences.showHellbenderUndergroundDefObjects();
         waterRenderStyle = preferences.waterRenderStyle();
         displayGamma = clamp(preferences.displayGamma(), 0.5f, 2.0f);
         terrainGridExtentMode = preferences.terrainGridExtentMode();

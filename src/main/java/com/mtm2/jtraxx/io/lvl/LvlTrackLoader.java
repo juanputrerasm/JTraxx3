@@ -147,7 +147,14 @@ public final class LvlTrackLoader {
         TrackTerrain.applyBlobInference(
                 document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
 
-        if (document.getTerrain().getRawData() != null && upper(lines.get(2)).endsWith(".RAW")) {
+        // Match PodSitTrackLoader: derive RA0/RA1/CL0 from the terrain slot on line 2 whenever a heightfield
+        // was loaded. TV/Hellbender LVLs may use a non-.RAW extension while still shipping the RA* companion
+        // files; requiring ".RAW" skipped ground boxes and left ground-box tools with no data on those maps.
+        String terrainSlot = upper(lines.get(2));
+        if (document.getTerrain().getRawData() != null
+                && !terrainSlot.isBlank()
+                && !terrainSlot.startsWith("NULL.")
+                && !terrainSlot.endsWith(".TNL")) {
             groundBoxLayerLoader.load(document, group, lines.get(2));
         }
 

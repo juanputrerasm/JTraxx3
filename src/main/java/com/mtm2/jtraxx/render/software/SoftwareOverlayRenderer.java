@@ -76,6 +76,7 @@ final class SoftwareOverlayRenderer {
 
     void drawBoxesTopDown(
             TrackDocument document,
+            ViewportDefinition viewport,
             List<TrackBox> boxes,
             int[] pixels,
             int width,
@@ -84,6 +85,9 @@ final class SoftwareOverlayRenderer {
             int selectedBoxIndex) {
         for (int i = 0; i < boxes.size(); i++) {
             TrackBox box = boxes.get(i);
+            if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
+                continue;
+            }
             int[] position = box.getPosition();
             int color = i == selectedBoxIndex
                     ? MODEL_WIREFRAME_SELECTED
@@ -103,6 +107,15 @@ final class SoftwareOverlayRenderer {
         }
         String p = System.getProperty("jtraxx.debugDefMapLabels", "true");
         return !"false".equalsIgnoreCase(p.trim());
+    }
+
+    private static boolean shouldHideHellbenderUndergroundBox(
+            TrackDocument document, ViewportDefinition viewport, TrackBox box) {
+        return document != null
+                && document.getTrackOrigin() == TrackOrigin.HELLBENDER
+                && box != null
+                && box.isHellbenderUndergroundHidden()
+                && !viewport.showHellbenderUndergroundDefObjects();
     }
 
     private void drawFlightDefDebugLabelsTopDown(
