@@ -4,6 +4,7 @@ import static com.mtm2.jtraxx.render.software.SoftwareColorMath.blend;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.render.api.ViewportColors;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import java.util.Arrays;
 
@@ -12,14 +13,15 @@ import java.util.Arrays;
  * {@link SoftwareMapRenderer}.
  */
 final class SoftwareMapFrameSetup {
-    private static final int GRID_COLOR = 0xA0FFFFFF;
-    private static final int SKY_TOP = 0xFF24384D;
-    private static final int SKY_BOTTOM = 0xFF62708A;
-
     private final SoftwareRasterizer rasterizer;
+    private ViewportColors colors = ViewportColors.defaults();
 
     SoftwareMapFrameSetup(SoftwareRasterizer rasterizer) {
         this.rasterizer = rasterizer;
+    }
+
+    void setColors(ViewportColors c) {
+        this.colors = c;
     }
 
     long trackVisualStamp(TrackDocument document) {
@@ -54,7 +56,7 @@ final class SoftwareMapFrameSetup {
     void fillPerspectiveBackground(int[] pixels, int width, int height) {
         for (int y = 0; y < height; y++) {
             float t = y / (float) Math.max(1, height - 1);
-            int color = blend(SKY_TOP, SKY_BOTTOM, t);
+            int color = blend(colors.skyTop(), colors.skyBottom(), t);
             for (int x = 0; x < width; x++) {
                 pixels[y * width + x] = color;
             }
@@ -62,12 +64,13 @@ final class SoftwareMapFrameSetup {
     }
 
     void drawGridTopDown(int[] pixels, int width, int height, Projection projection) {
+        int gridColor = colors.topDownGrid();
         int firstGridX = Math.floorDiv(projection.minWorldX(), ViewportDefinition.GRID_CELL_SIZE)
                 * ViewportDefinition.GRID_CELL_SIZE;
         int lastGridX = ceilToMultiple(projection.maxWorldX(), ViewportDefinition.GRID_CELL_SIZE);
         for (int worldX = firstGridX; worldX <= lastGridX; worldX += ViewportDefinition.GRID_CELL_SIZE) {
             int pixelX = projection.worldToPixelX(worldX);
-            rasterizer.drawLine(pixels, width, height, pixelX, 0, pixelX, height - 1, GRID_COLOR);
+            rasterizer.drawLine(pixels, width, height, pixelX, 0, pixelX, height - 1, gridColor);
         }
 
         int firstGridY = Math.floorDiv(projection.minWorldY(), ViewportDefinition.GRID_CELL_SIZE)
@@ -75,7 +78,7 @@ final class SoftwareMapFrameSetup {
         int lastGridY = ceilToMultiple(projection.maxWorldY(), ViewportDefinition.GRID_CELL_SIZE);
         for (int worldY = firstGridY; worldY <= lastGridY; worldY += ViewportDefinition.GRID_CELL_SIZE) {
             int pixelY = projection.worldToPixelY(worldY);
-            rasterizer.drawLine(pixels, width, height, 0, pixelY, width - 1, pixelY, GRID_COLOR);
+            rasterizer.drawLine(pixels, width, height, 0, pixelY, width - 1, pixelY, gridColor);
         }
     }
 

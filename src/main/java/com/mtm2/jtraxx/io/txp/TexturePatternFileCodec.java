@@ -96,7 +96,7 @@ public final class TexturePatternFileCodec {
         pattern.setThumbnailPalette(readPalette(bitmapInfo));
         int thumbnailBytes = Math.multiplyExact(Math.max(0, thumbnailWidth), thumbnailHeight);
         pattern.setThumbnailData(reader.readBytes(thumbnailBytes));
-        reader.readInt32();
+        pattern.setAutoload(reader.readInt32() != 0);
         return pattern;
     }
 
@@ -127,7 +127,7 @@ public final class TexturePatternFileCodec {
         }
         writeBitmapInfo(out, pattern);
         out.writeBytes(pattern.getThumbnailData());
-        writeInt32(out, 0);
+        writeInt32(out, pattern.isAutoload() ? 1 : 0);
     }
 
     private static void writeBitmapInfo(ByteArrayOutputStream out, TexturePattern pattern) {

@@ -16,8 +16,12 @@ public final class TrackRaceTypeUi {
         if (document == null) {
             return "Unknown";
         }
-        if (document.getTrackOrigin() == TrackOrigin.CPR) {
+        TrackOrigin origin = document.getTrackOrigin();
+        if (origin == TrackOrigin.CPR) {
             return "CPR Racetrack";
+        }
+        if (origin == TrackOrigin.TERMINAL_VELOCITY || origin == TrackOrigin.HELLBENDER) {
+            return "Level";
         }
         return switch (document.getTrackType()) {
             case UNKNOWN -> "Unknown";

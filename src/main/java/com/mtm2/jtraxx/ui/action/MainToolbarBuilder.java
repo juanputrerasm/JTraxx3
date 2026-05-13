@@ -24,8 +24,8 @@ public final class MainToolbarBuilder {
         JButton newTrackButton = new JButton("New");
         newTrackButton.setFocusable(false);
         newTrackButton.setMargin(new Insets(4, 8, 4, 8));
-        newTrackButton.setEnabled(false);
-        newTrackButton.setToolTipText("New empty TXX (not implemented yet)");
+        newTrackButton.addActionListener(event -> actions.newTrack().run());
+        installViewportRefocus(newTrackButton);
         toolBar.add(newTrackButton);
         toolBar.add(toolButton("Open", actions.chooseAndOpenTrack()));
         toolBar.add(toolButton("Save", actions.saveTxxAs()));
@@ -33,8 +33,8 @@ public final class MainToolbarBuilder {
         toolBar.add(toolButton("Components", actions.showTrackComponentsDialog()));
         toolBar.add(toolButton("Write POD", actions.writePodFile()));
         toolBar.addSeparator();
-        toolBar.add(toolButton("3D", actions.setPerspectiveView()));
-        toolBar.add(toolButton("Map", actions.setTopDownView()));
+        toolBar.add(configureViewButton(controls.perspectiveButton(), actions.setPerspectiveView()));
+        toolBar.add(configureViewButton(controls.topDownButton(), actions.setTopDownView()));
         toolBar.addSeparator();
 
         controls.gridModeButton().setFocusable(false);
@@ -66,6 +66,14 @@ public final class MainToolbarBuilder {
         return button;
     }
 
+    private JButton configureViewButton(JButton button, Runnable action) {
+        button.setFocusable(false);
+        button.setMargin(new Insets(4, 8, 4, 8));
+        button.addActionListener(event -> action.run());
+        installViewportRefocus(button);
+        return button;
+    }
+
     private JToggleButton modeToolbarButton(JToggleButton button) {
         button.setFocusable(false);
         return button;
@@ -78,6 +86,8 @@ public final class MainToolbarBuilder {
     }
 
     public record Controls(
+            JButton perspectiveButton,
+            JButton topDownButton,
             JButton gridModeButton,
             JToggleButton terrainModeButton,
             JToggleButton texturesModeButton,
@@ -87,6 +97,7 @@ public final class MainToolbarBuilder {
     }
 
     public record Actions(
+            Runnable newTrack,
             Runnable chooseAndOpenTrack,
             Runnable saveTxxAs,
             Runnable showTrackComponentsDialog,

@@ -21,9 +21,10 @@ import java.util.Map;
 final class SoftwareModelRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
     private static final float HELLBENDER_PLACEMENT_Y_SCALE = 2.0f;
-    // HB meshes are already expanded by MRGL_MAGNIFY during decode, so they need a much larger uniform render divisor.
+    // TV/F3 and HB meshes both use MRGL_MAGNIFY format; MRGL_MAGNIFY-expanded vertices need a much larger divisor.
+    // TODO: Verify exact scale against in-game TV/F3 renders; currently 2× reduced from initial 4096 baseline.
     private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 4096.0f;
-    private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 256.0f;
+    private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 8192.0f;
     private static final float LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR = 64.0f;
     private static final int MODEL_FILL = 0xFF444444;
     private static final int MODEL_WIREFRAME = 0xFFF5E287;
@@ -66,7 +67,6 @@ final class SoftwareModelRenderer {
     private static final int MISSING_BIN_FILL = 0xFFAA00CC;
     private static final int MISSING_BIN_WIREFRAME = 0xFFFF88FF;
     private static final int VIEW_CULL_MARGIN = 48;
-    private static final Vec3 LIGHT_DIRECTION = new Vec3(-0.55f, 0.45f, 0.70f).normalize();
     private static final int[][] PRISM_FACES = {
         {0, 1, 2, 3},
         {4, 5, 6, 7},
@@ -77,9 +77,14 @@ final class SoftwareModelRenderer {
     };
 
     private final SoftwareRasterizer rasterizer;
+    private ResolvedLighting lighting = ResolvedLighting.defaults();
 
     SoftwareModelRenderer(SoftwareRasterizer rasterizer) {
         this.rasterizer = rasterizer;
+    }
+
+    void setLighting(com.mtm2.jtraxx.render.api.LightingSettings lighting) {
+        this.lighting = new ResolvedLighting(lighting);
     }
 
     void fillBackdropPerspective(
@@ -160,6 +165,9 @@ final class SoftwareModelRenderer {
                         modelGeometryDivisor);
             } else {
                 if (!viewport.showColliderBoxes() && isDefaultBox(model, box) && !missingBin) {
+                    continue;
+                }
+                if (!viewport.showModelGrid() && !missingBin) {
                     continue;
                 }
                 if (missingBin) {
@@ -924,8 +932,7 @@ final class SoftwareModelRenderer {
 
     private float faceBrightness(Vec3 a, Vec3 b, Vec3 c) {
         Vec3 normal = b.subtract(a).cross(c.subtract(a)).normalize();
-        float diffuse = Math.max(0.0f, normal.dot(LIGHT_DIRECTION));
-        return 0.30f + diffuse * 0.70f;
+        return lighting.computeBrightness(normal);
     }
 
     private String normalizeName(String value) {

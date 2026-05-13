@@ -8,6 +8,7 @@ import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
+import com.mtm2.jtraxx.render.api.ViewportColors;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import java.util.List;
 import java.util.Locale;
@@ -15,9 +16,7 @@ import java.util.Map;
 
 final class SoftwareOverlayRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
-    private static final int PRIMARY_COURSE_COLOR = 0xFFFF4040;
     private static final int EXTENDED_COURSE_COLOR = 0xFFFF66CC;
-    private static final int BOX_COLOR = 0xFFFFFFFF;
     private static final int MODEL_WIREFRAME_SELECTED = 0xFFFFFF5A;
     private static final int TRUCK_FILL = 0xFFFFFFFF;
     private static final int TRUCK_OUTLINE = 0xFFFF3030;
@@ -26,10 +25,15 @@ final class SoftwareOverlayRenderer {
 
     private final SoftwareRasterizer rasterizer;
     private final SoftwareTextureSampler textureSampler;
+    private ViewportColors colors = ViewportColors.defaults();
 
     SoftwareOverlayRenderer(SoftwareRasterizer rasterizer, SoftwareTextureSampler textureSampler) {
         this.rasterizer = rasterizer;
         this.textureSampler = textureSampler;
+    }
+
+    void setColors(ViewportColors c) {
+        this.colors = c;
     }
 
     void renderCoursesTopDown(
@@ -43,7 +47,7 @@ final class SoftwareOverlayRenderer {
             return;
         }
         if (shouldDrawCourse(viewport, 0)) {
-            drawCourseTopDown(document.getPrimaryCourse(), pixels, width, height, projection, PRIMARY_COURSE_COLOR);
+            drawCourseTopDown(document.getPrimaryCourse(), pixels, width, height, projection, colors.course());
         }
         for (int i = 0; i < document.getExtendedCourses().size(); i++) {
             int courseNumber = i + 1;
@@ -64,7 +68,7 @@ final class SoftwareOverlayRenderer {
             return;
         }
         if (shouldDrawCourse(viewport, 0)) {
-            drawCoursePerspective(document.getPrimaryCourse(), pixels, width, height, camera, PRIMARY_COURSE_COLOR);
+            drawCoursePerspective(document.getPrimaryCourse(), pixels, width, height, camera, colors.course());
         }
         for (int i = 0; i < document.getExtendedCourses().size(); i++) {
             int courseNumber = i + 1;
@@ -91,7 +95,7 @@ final class SoftwareOverlayRenderer {
             int[] position = box.getPosition();
             int color = i == selectedBoxIndex
                     ? MODEL_WIREFRAME_SELECTED
-                    : (box.getType() == TrackBoxObjectType.TYPE_RAMP ? 0xFFFFFF00 : BOX_COLOR);
+                    : (box.getType() == TrackBoxObjectType.TYPE_RAMP ? 0xFFFFFF00 : colors.objOutline());
             int px = projection.worldToPixelX(position[0]);
             int py = projection.worldToPixelY(position[1]);
             drawDisc(pixels, width, height, px, py, 2, color);
@@ -375,7 +379,7 @@ final class SoftwareOverlayRenderer {
             int centerY,
             float heading,
             String label) {
-        float facing = heading + (float) Math.PI;
+        float facing = heading;
         int tipX = centerX + Math.round((float) Math.sin(facing) * 3.0f);
         int tipY = centerY - Math.round((float) Math.cos(facing) * 3.0f);
         int leftX = centerX + Math.round((float) Math.sin(facing - 2.45f) * 2.0f);

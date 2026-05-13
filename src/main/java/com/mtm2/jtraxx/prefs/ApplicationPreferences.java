@@ -46,7 +46,18 @@ public record ApplicationPreferences(
         int cameraMoveStep,
         double cameraTurnStep,
         double cameraAcceleration,
-        List<Path> recentTrackPaths) {
+        List<Path> recentTrackPaths,
+        boolean autosaveEnabled,
+        int autosaveIntervalMinutes,
+        boolean autosaveKeepOriginal,
+        int colorSkyTop,
+        int colorSkyBottom,
+        int colorTopDownGrid,
+        int colorTerrainWire,
+        int colorObjOutline,
+        int colorCourse,
+        int terrainBrushWidth,
+        int terrainBrushHeight) {
     private static final String SHOW_HB_UNDERGROUND_PROPERTY = "jtraxx.showHellbenderUndergroundDefObjects";
 
     private static final Pattern STRING_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(null|\"((?:\\\\.|[^\"])*)\")");
@@ -86,7 +97,18 @@ public record ApplicationPreferences(
                 48,
                 2.0,
                 1.8,
-                List.of());
+                List.of(),
+                false,
+                5,
+                false,
+                0xFF24384D,
+                0xFF62708A,
+                0xA0FFFFFF,
+                0xFF00CC44,
+                0xFFFFFFFF,
+                0xFFFF4040,
+                5,
+                5);
     }
 
     public static Path preferencesPath() {
@@ -163,7 +185,18 @@ public record ApplicationPreferences(
                 intValue(json, "cameraMoveStep", d.cameraMoveStep()),
                 doubleValue(json, "cameraTurnStep", d.cameraTurnStep()),
                 doubleValue(json, "cameraAcceleration", d.cameraAcceleration()),
-                parseRecentTrackPaths(json));
+                parseRecentTrackPaths(json),
+                booleanValue(json, "autosaveEnabled", d.autosaveEnabled()),
+                intValue(json, "autosaveIntervalMinutes", d.autosaveIntervalMinutes()),
+                booleanValue(json, "autosaveKeepOriginal", d.autosaveKeepOriginal()),
+                colorValue(json, "colorSkyTop", d.colorSkyTop()),
+                colorValue(json, "colorSkyBottom", d.colorSkyBottom()),
+                colorValue(json, "colorTopDownGrid", d.colorTopDownGrid()),
+                colorValue(json, "colorTerrainWire", d.colorTerrainWire()),
+                colorValue(json, "colorObjOutline", d.colorObjOutline()),
+                colorValue(json, "colorCourse", d.colorCourse()),
+                intValue(json, "terrainBrushWidth", d.terrainBrushWidth()),
+                intValue(json, "terrainBrushHeight", d.terrainBrushHeight()));
     }
 
     private String toJson() {
@@ -199,7 +232,18 @@ public record ApplicationPreferences(
                 + "  \"cameraMoveStep\": " + cameraMoveStep + ",\n"
                 + "  \"cameraTurnStep\": " + String.format(Locale.US, "%.2f", cameraTurnStep) + ",\n"
                 + "  \"cameraAcceleration\": " + String.format(Locale.US, "%.2f", cameraAcceleration) + ",\n"
-                + "  \"recentTrackPaths\": " + jsonPathArray(recentTrackPaths) + "\n"
+                + "  \"recentTrackPaths\": " + jsonPathArray(recentTrackPaths) + ",\n"
+                + "  \"autosaveEnabled\": " + autosaveEnabled + ",\n"
+                + "  \"autosaveIntervalMinutes\": " + autosaveIntervalMinutes + ",\n"
+                + "  \"autosaveKeepOriginal\": " + autosaveKeepOriginal + ",\n"
+                + "  \"colorSkyTop\": \"" + colorHex(colorSkyTop) + "\",\n"
+                + "  \"colorSkyBottom\": \"" + colorHex(colorSkyBottom) + "\",\n"
+                + "  \"colorTopDownGrid\": \"" + colorHex(colorTopDownGrid) + "\",\n"
+                + "  \"colorTerrainWire\": \"" + colorHex(colorTerrainWire) + "\",\n"
+                + "  \"colorObjOutline\": \"" + colorHex(colorObjOutline) + "\",\n"
+                + "  \"colorCourse\": \"" + colorHex(colorCourse) + "\",\n"
+                + "  \"terrainBrushWidth\": " + terrainBrushWidth + ",\n"
+                + "  \"terrainBrushHeight\": " + terrainBrushHeight + "\n"
                 + "}\n";
     }
 
@@ -214,10 +258,10 @@ public record ApplicationPreferences(
         } catch (Exception ex) {
             return this;
         }
-        List<Path> merged = new ArrayList<>(4);
+        List<Path> merged = new ArrayList<>(10);
         merged.add(normalized);
         for (Path p : recentTrackPaths) {
-            if (merged.size() >= 4) {
+            if (merged.size() >= 10) {
                 break;
             }
             if (p == null) {
@@ -265,7 +309,18 @@ public record ApplicationPreferences(
                 cameraMoveStep,
                 cameraTurnStep,
                 cameraAcceleration,
-                List.copyOf(merged));
+                List.copyOf(merged),
+                autosaveEnabled,
+                autosaveIntervalMinutes,
+                autosaveKeepOriginal,
+                colorSkyTop,
+                colorSkyBottom,
+                colorTopDownGrid,
+                colorTerrainWire,
+                colorObjOutline,
+                colorCourse,
+                terrainBrushWidth,
+                terrainBrushHeight);
     }
 
     public ApplicationPreferences withoutRecentTrack(Path path) {
@@ -325,7 +380,18 @@ public record ApplicationPreferences(
                 cameraMoveStep,
                 cameraTurnStep,
                 cameraAcceleration,
-                List.copyOf(kept));
+                List.copyOf(kept),
+                autosaveEnabled,
+                autosaveIntervalMinutes,
+                autosaveKeepOriginal,
+                colorSkyTop,
+                colorSkyBottom,
+                colorTopDownGrid,
+                colorTerrainWire,
+                colorObjOutline,
+                colorCourse,
+                terrainBrushWidth,
+                terrainBrushHeight);
     }
 
     private static String jsonPathArray(List<Path> paths) {
@@ -333,7 +399,7 @@ public record ApplicationPreferences(
             return "[]";
         }
         StringBuilder sb = new StringBuilder("[ ");
-        int n = Math.min(4, paths.size());
+        int n = Math.min(10, paths.size());
         for (int i = 0; i < n; i++) {
             if (i > 0) {
                 sb.append(", ");
@@ -360,7 +426,7 @@ public record ApplicationPreferences(
         String inner = json.substring(lb + 1, rb);
         List<Path> out = new ArrayList<>();
         Matcher m = Pattern.compile("\"((?:\\\\.|[^\"])*)\"|null").matcher(inner);
-        while (m.find() && out.size() < 4) {
+        while (m.find() && out.size() < 10) {
             String token = m.group(0);
             if (token.equals("null")) {
                 continue;
@@ -437,6 +503,23 @@ public record ApplicationPreferences(
             }
         }
         return fallback;
+    }
+
+    private static String colorHex(int argb) {
+        return String.format("%08X", argb & 0xFFFFFFFFL);
+    }
+
+    private static int colorValue(String json, String name, int fallback) {
+        String value = stringValue(json, name, null);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            String hex = value.startsWith("#") ? value.substring(1) : value;
+            return (int) Long.parseLong(hex, 16);
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
     }
 
     private static boolean booleanValue(String json, String name, boolean fallback) {

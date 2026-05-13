@@ -143,6 +143,21 @@ public final class TerrainEditService {
         }
     }
 
+    public void raiseAllTerrain(TrackTerrain terrain, int gridCells, int delta, boolean clip) {
+        ensureRawTerrain(terrain, gridCells);
+        int cells = gridCells * gridCells;
+        for (int i = 0; i < cells; i++) {
+            int current = terrain.sampleHeightByte(i);
+            int next = current + delta;
+            if (clip) {
+                next = clamp(next, 0, 255);
+            } else {
+                next = next & 0xFF;
+            }
+            terrain.writeHeightByte(i, next);
+        }
+    }
+
     public void applySinglePointDelta(TrackTerrain terrain, int gridCells, int gridX, int gridY, int delta) {
         ensureRawTerrain(terrain, gridCells);
         int cellIndex = gridX + gridY * gridCells;

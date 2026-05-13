@@ -48,6 +48,20 @@ public final class TrackFileService {
                 result.extractedEntries(), result.skippedEntries(), result.bytesWritten(), result.outputFolder());
     }
 
+    /** Creates a blank 256×256 flat track with a default name and no objects. */
+    public TrackDocument createNewTrack() {
+        TrackDocument doc = new TrackDocument();
+        doc.setTrackName("New Track");
+        doc.setSourceName("New Track");
+        doc.setPrefix("NEWTRK");
+        doc.getTerrain().setGridSize(256);
+        byte[] raw = new byte[256 * 256];
+        java.util.Arrays.fill(raw, (byte) 10);
+        doc.getTerrain().setRawData(raw);
+        doc.getTerrain().setClrData(new byte[256 * 256 * 2]);
+        return doc;
+    }
+
     public void saveTxx(TrackDocument document, Path path) throws IOException {
         txxTrackWriter.write(document, path);
     }

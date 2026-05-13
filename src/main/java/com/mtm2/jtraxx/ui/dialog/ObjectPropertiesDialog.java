@@ -1,15 +1,15 @@
 package com.mtm2.jtraxx.ui.dialog;
 
+import com.mtm2.jtraxx.domain.track.StockAssetNames;
 import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
-import com.mtm2.jtraxx.domain.track.TrackDocument;
 import java.awt.BorderLayout;
-import java.awt.FlowLayout;
 import java.awt.Frame;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.Objects;
+import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
@@ -25,6 +25,7 @@ import javax.swing.SpinnerNumberModel;
 public final class ObjectPropertiesDialog extends JDialog {
     private final TrackBox box;
     private final TrackBox original;
+    private final Supplier<String> modelPicker;
     private boolean applied;
 
     private final JComboBox<String> typeCombo = new JComboBox<>(TrackBoxObjectType.comboLabels());
@@ -37,16 +38,21 @@ public final class ObjectPropertiesDialog extends JDialog {
     private final JSpinner orientationSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
     private final JSpinner thetaSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
     private final JSpinner phiSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
-    private final JTextField continuousSoundField = new JTextField();
-    private final JTextField impactSoundField = new JTextField();
+    private final JComboBox<String> continuousSoundCombo = new JComboBox<>(buildSoundItems(StockAssetNames.SOUNDS_CONTINUOUS));
+    private final JComboBox<String> impactSoundCombo = new JComboBox<>(buildSoundItems(StockAssetNames.SOUNDS_DISCRETE));
     private final JRadioButton sparseRadio = new JRadioButton("Sparse");
     private final JRadioButton normalRadio = new JRadioButton("Normal");
     private final JRadioButton complexRadio = new JRadioButton("Complex");
 
     public ObjectPropertiesDialog(Frame owner, TrackBox box) {
+        this(owner, box, null);
+    }
+
+    public ObjectPropertiesDialog(Frame owner, TrackBox box, Supplier<String> modelPicker) {
         super(owner, "Object Properties", true);
         this.box = box;
         this.original = copyBox(box);
+        this.modelPicker = modelPicker;
         buildUi();
         loadFromBox();
         pack();
@@ -75,7 +81,20 @@ public final class ObjectPropertiesDialog extends JDialog {
         gbc.weightx = 1.0;
 
         addRow(form, gbc, 0, "Type", typeCombo, "vx", new JTextField("0", 3), "vy", new JTextField("0", 3));
-        addRow(form, gbc, 1, "Model", modelField, "X", xSpinner, "Y", ySpinner);
+        JPanel modelRow = new JPanel(new BorderLayout(2, 0));
+        modelRow.add(modelField, BorderLayout.CENTER);
+        if (modelPicker != null) {
+            JButton browse = new JButton("...");
+            browse.setMargin(new Insets(0, 4, 0, 4));
+            browse.addActionListener(e -> {
+                String name = modelPicker.get();
+                if (name != null) {
+                    modelField.setText(name);
+                }
+            });
+            modelRow.add(browse, BorderLayout.EAST);
+        }
+        addRow(form, gbc, 1, "Model", modelRow, "X", xSpinner, "Y", ySpinner);
 
         JPanel settings = new JPanel(new GridBagLayout());
         settings.setBorder(BorderFactory.createTitledBorder("Settings"));
@@ -98,8 +117,8 @@ public final class ObjectPropertiesDialog extends JDialog {
         soundGbc.insets = new Insets(2, 2, 2, 2);
         soundGbc.fill = GridBagConstraints.HORIZONTAL;
         soundGbc.weightx = 1.0;
-        addRow(sounds, soundGbc, 0, "Cont.", continuousSoundField);
-        addRow(sounds, soundGbc, 1, "Impact", impactSoundField);
+        addRow(sounds, soundGbc, 0, "Cont.", continuousSoundCombo);
+        addRow(sounds, soundGbc, 1, "Impact", impactSoundCombo);
         gbc.gridx = 0;
         gbc.gridy = 3;
         gbc.gridwidth = 4;
@@ -167,8 +186,8 @@ public final class ObjectPropertiesDialog extends JDialog {
         orientationSpinner.setValue((double) box.getPsi());
         thetaSpinner.setValue((double) box.getTheta());
         phiSpinner.setValue((double) box.getPhi());
-        continuousSoundField.setText(Objects.toString(box.getSoundContinuous(), "NULL"));
-        impactSoundField.setText(Objects.toString(box.getSoundImpact(), "NULL"));
+        continuousSoundCombo.setSelectedItem(soundToItem(box.getSoundContinuous()));
+        impactSoundCombo.setSelectedItem(soundToItem(box.getSoundImpact()));
         if (box.getPriority() <= 0) {
             sparseRadio.setSelected(true);
         } else if (box.getPriority() == 1) {
@@ -191,8 +210,8 @@ public final class ObjectPropertiesDialog extends JDialog {
         box.setPsi(((Number) orientationSpinner.getValue()).floatValue());
         box.setTheta(((Number) thetaSpinner.getValue()).floatValue());
         box.setPhi(((Number) phiSpinner.getValue()).floatValue());
-        box.setSoundContinuous(blankToNull(continuousSoundField.getText()));
-        box.setSoundImpact(blankToNull(impactSoundField.getText()));
+        box.setSoundContinuous(itemToSound((String) continuousSoundCombo.getSelectedItem()));
+        box.setSoundImpact(itemToSound((String) impactSoundCombo.getSelectedItem()));
         box.setPriority(complexRadio.isSelected() ? 2 : normalRadio.isSelected() ? 1 : 0);
     }
 
@@ -275,6 +294,21 @@ public final class ObjectPropertiesDialog extends JDialog {
         target.setCrushZ(source.getCrushZ());
         target.setModelName(source.getModelName());
         target.setCrushName(source.getCrushName());
+    }
+
+    private static String[] buildSoundItems(String[] names) {
+        String[] items = new String[names.length + 1];
+        items[0] = "None";
+        System.arraycopy(names, 0, items, 1, names.length);
+        return items;
+    }
+
+    private static String soundToItem(String soundName) {
+        return (soundName == null || soundName.isBlank() || "NULL".equalsIgnoreCase(soundName)) ? "None" : soundName;
+    }
+
+    private static String itemToSound(String item) {
+        return (item == null || "None".equals(item)) ? null : item;
     }
 
     private static String blankToNull(String value) {

@@ -43,7 +43,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 public final class ModelViewerDialog extends JDialog {
-    private static final int PREVIEW_SIZE = 128;
+    private static final int PREVIEW_SIZE = 220;
 
     private final TrackDocument document;
     private final Path modelsFolder;
@@ -69,7 +69,7 @@ public final class ModelViewerDialog extends JDialog {
         buildUi();
         rebuildModelList(null);
         pack();
-        setResizable(false);
+        setResizable(true);
         setLocationRelativeTo(owner);
     }
 
@@ -96,7 +96,7 @@ public final class ModelViewerDialog extends JDialog {
         JPanel left = new JPanel(new BorderLayout(4, 4));
         left.add(buildToolbar(), BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(modelList);
-        scroll.setPreferredSize(new Dimension(168, 210));
+        scroll.setPreferredSize(new Dimension(200, 300));
         left.add(scroll, BorderLayout.CENTER);
         content.add(left, BorderLayout.WEST);
 
@@ -152,6 +152,7 @@ public final class ModelViewerDialog extends JDialog {
 
     private void rebuildModelList(String selectionName) {
         modelListModel.clear();
+        Map<String, Integer> textureColors = representativeTextureColors();
         LinkedHashSet<String> seenBasenames = new LinkedHashSet<>();
         for (int i = 0; i < document.getModels().size(); i++) {
             TrackModel m = document.getModels().get(i);
@@ -162,7 +163,7 @@ public final class ModelViewerDialog extends JDialog {
             if (!seenBasenames.add(key)) {
                 continue;
             }
-            modelListModel.addElement(new ModelItem(i, m));
+            modelListModel.addElement(new ModelItem(i, m, hasMissingTextures(m, textureColors)));
         }
         if (selectionName != null) {
             String want = modelBasenameKey(selectionName);
@@ -210,7 +211,7 @@ public final class ModelViewerDialog extends JDialog {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         if (model.isMissingPodAsset()) {
             g.setColor(new Color(255, 120, 200));
-            g.drawString("Missing POD .BIN", 8, PREVIEW_SIZE / 2);
+            g.drawString("Missing BIN file", 8, PREVIEW_SIZE / 2);
             g.dispose();
             return image;
         }
@@ -561,11 +562,29 @@ public final class ModelViewerDialog extends JDialog {
         }
     }
 
-    private record ModelItem(int index, TrackModel model) {
+    private boolean hasMissingTextures(TrackModel model, Map<String, Integer> textureColors) {
+        for (TrackModelPolygon polygon : model.getPolygons()) {
+            String name = normalize(polygon.textureName());
+            if (!name.isBlank() && !textureColors.containsKey(name)) {
+                return true;
+            }
+        }
+        for (String animName : model.getAnimatedTextureNames()) {
+            if (!normalize(animName).isBlank() && !textureColors.containsKey(normalize(animName))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private record ModelItem(int index, TrackModel model, boolean missingTextures) {
         @Override
         public String toString() {
             String base = Objects.toString(model.getName(), "<unnamed>");
-            return model.isMissingPodAsset() ? base + " (missing)" : base;
+            if (model.isMissingPodAsset()) {
+                return base + " [missing BIN]";
+            }
+            return missingTextures ? base + " [missing tex]" : base;
         }
     }
 }

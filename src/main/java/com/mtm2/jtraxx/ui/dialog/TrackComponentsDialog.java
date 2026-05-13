@@ -2,6 +2,8 @@ package com.mtm2.jtraxx.ui.dialog;
 
 import com.mtm2.jtraxx.ui.panel.UiImageSupport;
 
+import com.mtm2.jtraxx.domain.track.ArenaParameters;
+import com.mtm2.jtraxx.domain.track.StockAssetNames;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackModel;
@@ -51,7 +53,8 @@ public final class TrackComponentsDialog extends JDialog {
     private final JTextField commentField = new JTextField();
     private final JTextField paletteField = new JTextField();
     private final JSpinner waterLevelSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 255, 1));
-    private final JSpinner soundThemeSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 9999, 1));
+    private static final int[] MUSIC_SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 14};
+    private final JComboBox<String> soundThemeCombo = new JComboBox<>(buildMusicComboItems());
     private final JComboBox<String> backdropCombo;
     private final JLabel cprRaceTypeLabel = new JLabel("CPR Racetrack");
     private final JPanel typeRadiosPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
@@ -136,10 +139,15 @@ public final class TrackComponentsDialog extends JDialog {
 
         JButton browseButton = new JButton("Browse Bitmap (257x210)");
         browseButton.addActionListener(event -> chooseBitmap());
+        JButton stockButton = new JButton("Stock Icon...");
+        stockButton.addActionListener(event -> chooseStockIcon());
         JPanel right = new JPanel();
         right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
-        browseButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-        right.add(browseButton);
+        JPanel bitmapButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        bitmapButtons.add(browseButton);
+        bitmapButtons.add(stockButton);
+        bitmapButtons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        right.add(bitmapButtons);
         right.add(Box.createVerticalStrut(6));
         JPanel largePanel = buildPreviewColumn(null, largePreviewLabel, LARGE_WIDTH, LARGE_HEIGHT, "No image");
         largePanel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -197,8 +205,7 @@ public final class TrackComponentsDialog extends JDialog {
         gbc.gridy = 1;
         form.add(new JLabel("Sound Theme"), gbc);
         gbc.gridx = 1;
-        soundThemeSpinner.setToolTipText("Ambient sound slot");
-        form.add(soundThemeSpinner, gbc);
+        form.add(soundThemeCombo, gbc);
 
         gbc.gridx = 2;
         form.add(new JLabel("Color Palette"), gbc);
@@ -219,11 +226,12 @@ public final class TrackComponentsDialog extends JDialog {
         panel.add(form, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton arenaButton = new JButton("Arena Settings...");
+        arenaButton.addActionListener(event -> openArenaSettings());
+        buttons.add(arenaButton);
         JButton okButton = new JButton("OK");
-        okButton.setEnabled(false);
-        okButton.setToolTipText("Saving track components is not enabled in this build.");
         okButton.addActionListener(event -> applyAndClose());
-        JButton cancelButton = new JButton("Close");
+        JButton cancelButton = new JButton("Cancel");
         cancelButton.addActionListener(event -> dispose());
         buttons.add(okButton);
         buttons.add(cancelButton);
@@ -243,19 +251,30 @@ public final class TrackComponentsDialog extends JDialog {
         commentField.setText(Objects.toString(document.getComment(), ""));
         paletteField.setText(Objects.toString(document.getPalette().getName(), ""));
         waterLevelSpinner.setValue(document.getWaterLevel());
-        soundThemeSpinner.setValue(document.getAmbientSound());
+        soundThemeCombo.setSelectedIndex(slotToComboIndex(document.getAmbientSound()));
         smallBitmap = document.getSmallBitmap();
         largeBitmap = document.getLargeBitmap();
-        updatePreview(smallPreviewLabel, smallBitmap, SMALL_WIDTH, SMALL_HEIGHT);
-        updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
+        if (StockIconPickerDialog.isStockIconBlock(largeBitmap)) {
+            String iconName = StockIconPickerDialog.decodeIconName(largeBitmap);
+            smallPreviewLabel.setIcon(null);
+            smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
+            largePreviewLabel.setIcon(null);
+            largePreviewLabel.setText("<html><center>" + iconName + "</center></html>");
+        } else {
+            updatePreview(smallPreviewLabel, smallBitmap, SMALL_WIDTH, SMALL_HEIGHT);
+            updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
+        }
         musicStatusLabel.setText(document.getMusicData() != null && document.getMusicData().length > 0 ? "Embedded" : "None");
         String backdropName = document.getBackdrop() != null ? document.getBackdrop().getName() : NO_BACKDROP;
         backdropCombo.setSelectedItem(backdropName != null ? backdropName : NO_BACKDROP);
         TrackOrigin origin = document.getTrackOrigin();
         boolean cpr = origin == TrackOrigin.CPR;
-        cprRaceTypeLabel.setVisible(cpr);
-        typeRadiosPanel.setVisible(!cpr);
-        if (!cpr) {
+        boolean flight = origin == TrackOrigin.TERMINAL_VELOCITY || origin == TrackOrigin.HELLBENDER;
+        boolean fixedType = cpr || flight;
+        cprRaceTypeLabel.setText(cpr ? "CPR Racetrack" : "Level");
+        cprRaceTypeLabel.setVisible(fixedType);
+        typeRadiosPanel.setVisible(!fixedType);
+        if (!fixedType) {
             boolean mtm1 = origin == TrackOrigin.MTM1;
             rumbleButton.setVisible(!mtm1 || document.getTrackType() == TrackType.RUMBLE);
             switch (document.getTrackType()) {
@@ -291,6 +310,22 @@ public final class TrackComponentsDialog extends JDialog {
         }
     }
 
+    private void chooseStockIcon() {
+        StockIconPickerDialog picker = new StockIconPickerDialog(
+                (java.awt.Frame) getOwner());
+        picker.setVisible(true);
+        byte[] selected = picker.selectedLargeBitmap();
+        if (selected != null) {
+            largeBitmap = selected;
+            smallBitmap = null;
+            String iconName = picker.selectedIconName();
+            smallPreviewLabel.setIcon(null);
+            smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
+            largePreviewLabel.setIcon(null);
+            largePreviewLabel.setText("<html><center>" + iconName + "</center></html>");
+        }
+    }
+
     private void updatePreview(JLabel label, byte[] imageData, int width, int height) {
         BufferedImage image = UiImageSupport.decodeImage(imageData);
         label.setIcon(UiImageSupport.scaledIcon(image, width, height));
@@ -303,10 +338,13 @@ public final class TrackComponentsDialog extends JDialog {
         document.setComment(commentField.getText().trim());
         document.getPalette().setName(blankToNull(paletteField.getText()));
         document.setWaterLevel(((Number) waterLevelSpinner.getValue()).intValue());
-        document.setAmbientSound(((Number) soundThemeSpinner.getValue()).intValue());
+        document.setAmbientSound(MUSIC_SLOTS[soundThemeCombo.getSelectedIndex()]);
         document.setSmallBitmap(smallBitmap);
         document.setLargeBitmap(largeBitmap);
-        if (document.getTrackOrigin() != TrackOrigin.CPR) {
+        TrackOrigin applyOrigin = document.getTrackOrigin();
+        if (applyOrigin != TrackOrigin.CPR
+                && applyOrigin != TrackOrigin.TERMINAL_VELOCITY
+                && applyOrigin != TrackOrigin.HELLBENDER) {
             document.setTrackType(selectedType());
         }
 
@@ -327,6 +365,15 @@ public final class TrackComponentsDialog extends JDialog {
 
         accepted = true;
         dispose();
+    }
+
+    private void openArenaSettings() {
+        ArenaParameters arena = document.getArena();
+        ArenaPropertiesDialog dlg = new ArenaPropertiesDialog(
+                (java.awt.Frame) getOwner(), arena);
+        if (dlg.showDialog()) {
+            dlg.applyTo(arena);
+        }
     }
 
     private TrackType selectedType() {
@@ -374,6 +421,23 @@ public final class TrackComponentsDialog extends JDialog {
     private static String blankToNull(String value) {
         String trimmed = value != null ? value.trim() : "";
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String[] buildMusicComboItems() {
+        String[] items = new String[MUSIC_SLOTS.length];
+        for (int i = 0; i < MUSIC_SLOTS.length; i++) {
+            items[i] = StockAssetNames.musicName(MUSIC_SLOTS[i]);
+        }
+        return items;
+    }
+
+    private static int slotToComboIndex(int slot) {
+        for (int i = 0; i < MUSIC_SLOTS.length; i++) {
+            if (MUSIC_SLOTS[i] == slot) {
+                return i;
+            }
+        }
+        return MUSIC_SLOTS.length - 1; // default to last entry (None / slot 14)
     }
 }
 

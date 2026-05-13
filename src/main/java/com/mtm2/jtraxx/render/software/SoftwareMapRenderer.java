@@ -4,8 +4,10 @@ import static com.mtm2.jtraxx.render.software.SoftwareColorMath.applyDisplayGamm
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.render.api.LightingSettings;
 import com.mtm2.jtraxx.render.api.MapRenderer;
 import com.mtm2.jtraxx.render.api.RenderFrame;
+import com.mtm2.jtraxx.render.api.ViewportColors;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import java.util.Arrays;
 import java.util.Map;
@@ -53,6 +55,18 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
         applyDisplayGamma(pixels, viewport.displayGamma());
         return new RenderFrame(width, height, pixels);
+    }
+
+    public void setViewportColors(ViewportColors colors) {
+        mapFrameSetup.setColors(colors);
+        terrainRenderer.setColors(colors);
+        overlayRenderer.setColors(colors);
+    }
+
+    public void setLighting(LightingSettings lighting) {
+        terrainRenderer.setLighting(lighting);
+        modelRenderer.setLighting(lighting);
+        groundBoxRenderer.setLighting(lighting);
     }
 
     /**

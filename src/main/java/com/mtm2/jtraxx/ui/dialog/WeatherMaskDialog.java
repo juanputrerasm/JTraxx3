@@ -39,9 +39,12 @@ public final class WeatherMaskDialog extends JDialog {
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         JPanel grid = new JPanel(new GridLayout(0, 1, 4, 4));
         grid.setBorder(BorderFactory.createTitledBorder("Allowed weather slots"));
+        String[] weatherNames = {
+            "Clear", "Cloudy", "Foggy", "Dense Fog", "Rain", "Snow", "Dusk", "Night", "Pitch Black"
+        };
         for (int i = 0; i < boxes.length; i++) {
             int bit = i;
-            boxes[i] = new JCheckBox("Weather " + (i + 1));
+            boxes[i] = new JCheckBox(weatherNames[i]);
             boxes[i].addActionListener(event -> {
                 updateMask();
                 if ((mask & 0x01FF) == 0) {

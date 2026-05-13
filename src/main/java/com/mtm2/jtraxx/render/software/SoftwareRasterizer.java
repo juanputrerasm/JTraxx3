@@ -193,6 +193,9 @@ final class SoftwareRasterizer {
                 float u = (uOverZA * w0 + uOverZB * w1 + uOverZC * w2) / invZ;
                 float v = (vOverZA * w0 + vOverZB * w1 + vOverZC * w2) / invZ;
                 int color = textureSampler.sampleTexture(texture, u, v, repeating, palette);
+                if ((color >>> 24) == 0) {
+                    continue;
+                }
                 pixels[index] = modulateColor(color, brightness);
                 depthBuffer[index] = depth;
             }

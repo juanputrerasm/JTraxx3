@@ -14,7 +14,6 @@ final class SoftwareGroundBoxRenderer {
     private static final int BUILDING_FILL = 0xFF54506A;
     private static final int BUILDING_WIREFRAME = 0xFFB8A2FF;
     private static final int VIEW_CULL_MARGIN = 48;
-    private static final Vec3 LIGHT_DIRECTION = new Vec3(-0.55f, 0.45f, 0.70f).normalize();
     private static final int[][] GROUND_BOX_SIDE_TRIANGLES = {
         {4, 5, 0}, {6, 7, 2}, {5, 6, 1}, {7, 4, 3},
         {5, 1, 0}, {7, 3, 2}, {6, 2, 1}, {4, 0, 3}
@@ -22,10 +21,15 @@ final class SoftwareGroundBoxRenderer {
 
     private final SoftwareTerrainSampler terrainSampler;
     private final SoftwareRasterizer rasterizer;
+    private ResolvedLighting lighting = ResolvedLighting.defaults();
 
     SoftwareGroundBoxRenderer(SoftwareTerrainSampler terrainSampler, SoftwareRasterizer rasterizer) {
         this.terrainSampler = terrainSampler;
         this.rasterizer = rasterizer;
+    }
+
+    void setLighting(com.mtm2.jtraxx.render.api.LightingSettings lighting) {
+        this.lighting = new ResolvedLighting(lighting);
     }
 
     void drawTopDown(
@@ -508,8 +512,7 @@ final class SoftwareGroundBoxRenderer {
 
     private float faceBrightness(Vec3 a, Vec3 b, Vec3 c) {
         Vec3 normal = b.subtract(a).cross(c.subtract(a)).normalize();
-        float diffuse = Math.max(0.0f, normal.dot(LIGHT_DIRECTION));
-        return 0.30f + diffuse * 0.70f;
+        return lighting.computeBrightness(normal);
     }
 
     private int clamp(int value, int min, int max) {

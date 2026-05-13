@@ -1,12 +1,14 @@
 package com.mtm2.jtraxx.render.software;
 
+import static com.mtm2.jtraxx.render.software.SoftwareColorMath.modulateColor;
+
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.render.api.ViewportColors;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 
 final class SoftwareTerrainRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
     private static final int TOPDOWN_BACKGROUND_COLOR = 0xFF5A2A1A;
-    private static final int TRAXX_WIRE_GRID = 0xFF00CC44;
     private static final int TRAXX_WIRE_FILL = 0xFF000000;
     private static final int TERRAIN_GRID_SUBTLE = 0x6090A0B0;
     private static final int FLAT_WATER_PLANE_GRID = 0xFF00CCFF;
@@ -16,10 +18,20 @@ final class SoftwareTerrainRenderer {
 
     private final SoftwareTerrainSampler terrainSampler;
     private final SoftwareRasterizer rasterizer;
+    private ViewportColors colors = ViewportColors.defaults();
+    private ResolvedLighting lighting = ResolvedLighting.defaults();
 
     SoftwareTerrainRenderer(SoftwareTerrainSampler terrainSampler, SoftwareRasterizer rasterizer) {
         this.terrainSampler = terrainSampler;
         this.rasterizer = rasterizer;
+    }
+
+    void setColors(ViewportColors c) {
+        this.colors = c;
+    }
+
+    void setLighting(com.mtm2.jtraxx.render.api.LightingSettings lighting) {
+        this.lighting = new ResolvedLighting(lighting);
     }
 
     void renderTopDown(
@@ -89,7 +101,7 @@ final class SoftwareTerrainRenderer {
         boolean needsPerCellTerrainMesh = texturedTerrainQuads || drawGrid;
         int meshStep = effectivePerspectiveTerrainMeshStep(viewport, farClip, needsPerCellTerrainMesh);
         int edgeColor = viewport.terrainDisplayMode() == ViewportDefinition.TerrainDisplayMode.GRID_ONLY
-                ? TRAXX_WIRE_GRID
+                ? colors.terrainWire()
                 : TERRAIN_GRID_SUBTLE;
 
         float camWorldX = viewport.cameraWorldX();
@@ -391,6 +403,14 @@ final class SoftwareTerrainRenderer {
         int maxY = clamp((int) Math.ceil(Math.max(a.screenY(), Math.max(b.screenY(), c.screenY()))), 0, height - 1);
         boolean positive = area > 0.0f;
 
+        Vec3 edge1 = worldB.subtract(worldA);
+        Vec3 edge2 = worldC.subtract(worldA);
+        Vec3 faceNormal = edge1.cross(edge2).normalize();
+        if (!positive) {
+            faceNormal = new Vec3(-faceNormal.x(), -faceNormal.y(), -faceNormal.z());
+        }
+        float faceBrightness = lighting.computeBrightness(faceNormal);
+
         for (int y = minY; y <= maxY; y++) {
             float py = y + 0.5f;
             for (int x = minX; x <= maxX; x++) {
@@ -423,7 +443,8 @@ final class SoftwareTerrainRenderer {
                 int localX = worldX & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int localY = worldY & (ViewportDefinition.GRID_CELL_SIZE - 1);
                 int terrainIndex = gx + gy * terrainGridCells;
-                pixels[index] = terrainSampler.sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY);
+                int color = terrainSampler.sampleTerrainColor(document, viewport, palette, raw, clr, lte, terrainIndex, localX, localY);
+                pixels[index] = modulateColor(color, faceBrightness);
                 depthBuffer[index] = depth;
             }
         }

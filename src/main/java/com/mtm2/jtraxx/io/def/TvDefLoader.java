@@ -775,10 +775,7 @@ public final class TvDefLoader {
      * Mirrors the current renderer-only geometry divisor choice for debug output without affecting runtime behavior.
      */
     private static float debugModelGeometryDivisor(TrackOrigin trackOrigin) {
-        if (trackOrigin == TrackOrigin.TERMINAL_VELOCITY) {
-            return 256.0f;
-        }
-        if (trackOrigin == TrackOrigin.HELLBENDER) {
+        if (trackOrigin == TrackOrigin.TERMINAL_VELOCITY || trackOrigin == TrackOrigin.HELLBENDER) {
             return 4096.0f;
         }
         return 64.0f;

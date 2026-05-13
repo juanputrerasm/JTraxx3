@@ -1,10 +1,13 @@
 package com.mtm2.jtraxx.ui.action;
 
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.util.function.Consumer;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
+import javax.swing.KeyStroke;
 
 /**
  * Builds the main application menu bar.
@@ -20,8 +23,9 @@ public final class MainMenuBuilder {
         JMenuBar menuBar = new JMenuBar();
 
         JMenu file = new JMenu("File");
-        file.add(disabledMenuItem("New"));
+        file.add(menuItem("New Track", actions.newTrack()));
         file.add(menuItem("Open Track...", actions.chooseAndOpenTrack()));
+        file.add(menuItem("Clone SIT Track...", actions.cloneTrack()));
         JMenu recentTracksMenu = new JMenu("Load recent tracks");
         file.add(recentTracksMenu);
         file.add(menuItem("Reload Track", actions.reloadTrack()));
@@ -34,6 +38,11 @@ public final class MainMenuBuilder {
         file.add(menuItem("Exit", actions.exit()));
 
         JMenu edit = new JMenu("Edit");
+        edit.add(menuItemWithAccelerator("Undo", actions.undo(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK)));
+        edit.add(menuItemWithAccelerator("Redo", actions.redo(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK)));
+        edit.addSeparator();
         edit.add(menuItem("Track Components...", actions.showTrackComponentsDialog()));
         edit.addSeparator();
         edit.add(menuItem("Extract Models and Art...", actions.extractModelsAndArt()));
@@ -54,11 +63,14 @@ public final class MainMenuBuilder {
         view.add(menuItem("Reset Camera", actions.resetCamera()));
         view.addSeparator();
         view.add(menuItem("Track Summary", actions.showTrackSummary()));
+        view.add(menuItem("Track Statistics...", actions.showTrackStatistics()));
 
         JMenu special = new JMenu("Special");
         special.add(menuItemWithoutViewportRefocus("Lighting...", actions.showLighting()));
         special.add(menuItem("Weather Mask...", actions.editWeatherMask()));
         special.add(menuItem("Random Terrain...", actions.generateRandomTerrain()));
+        special.add(menuItem("Palette...", actions.showPaletteEditor()));
+        special.add(menuItem("Texture Transitions...", actions.showTextureTransitions()));
         edit.addSeparator();
         edit.add(menuItem("Copy Terrain as Bitmap", actions.copyTerrainAsBitmap()));
         edit.add(menuItem("Paste Terrain Bitmap", actions.pasteTerrainBitmap()));
@@ -99,9 +111,10 @@ public final class MainMenuBuilder {
         return item;
     }
 
-    private static JMenuItem disabledMenuItem(String label) {
+    private JMenuItem menuItemWithAccelerator(String label, Runnable action, KeyStroke accelerator) {
         JMenuItem item = new JMenuItem(label);
-        item.setEnabled(false);
+        item.setAccelerator(accelerator);
+        item.addActionListener(event -> action.run());
         return item;
     }
 
@@ -109,6 +122,7 @@ public final class MainMenuBuilder {
     }
 
     public record Actions(
+            Runnable newTrack,
             Runnable chooseAndOpenTrack,
             Runnable reloadTrack,
             Runnable saveTxxAs,
@@ -137,6 +151,12 @@ public final class MainMenuBuilder {
             Runnable returnToSavedLocation,
             Consumer<Boolean> lockViewAltitude,
             Runnable showKeyboardShortcutsDialog,
-            Runnable showAboutDialog) {
+            Runnable showAboutDialog,
+            Runnable cloneTrack,
+            Runnable showTrackStatistics,
+            Runnable undo,
+            Runnable redo,
+            Runnable showPaletteEditor,
+            Runnable showTextureTransitions) {
     }
 }

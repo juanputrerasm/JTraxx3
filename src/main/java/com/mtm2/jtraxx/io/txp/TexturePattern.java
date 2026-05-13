@@ -16,6 +16,7 @@ public final class TexturePattern {
     private int thumbnailHeight;
     private int[] thumbnailPalette = new int[256];
     private byte[] thumbnailData = new byte[0];
+    private boolean autoload;
 
     public TexturePattern copy() {
         TexturePattern copy = new TexturePattern();
@@ -28,7 +29,16 @@ public final class TexturePattern {
         copy.thumbnailHeight = thumbnailHeight;
         copy.thumbnailPalette = thumbnailPalette.clone();
         copy.thumbnailData = thumbnailData.clone();
+        copy.autoload = autoload;
         return copy;
+    }
+
+    public boolean isAutoload() {
+        return autoload;
+    }
+
+    public void setAutoload(boolean autoload) {
+        this.autoload = autoload;
     }
 
     public String getName() {

@@ -213,9 +213,12 @@ final class SoftwareTextureSampler {
             return;
         }
         int[] argb = new int[width * height];
+        boolean modelTexture = texture.isModelTexture();
         for (int i = 0; i < width * height; i++) {
             int paletteIndex = Byte.toUnsignedInt(data[i]);
-            argb[i] = palette[clamp(paletteIndex, 0, palette.length - 1)];
+            argb[i] = (modelTexture && paletteIndex == 0)
+                    ? 0x00000000
+                    : palette[clamp(paletteIndex, 0, palette.length - 1)];
         }
         textureArgbByTexture.put(texture, argb);
     }

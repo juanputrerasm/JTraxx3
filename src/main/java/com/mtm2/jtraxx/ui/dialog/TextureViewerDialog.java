@@ -1,5 +1,6 @@
 package com.mtm2.jtraxx.ui.dialog;
 
+import com.mtm2.jtraxx.domain.track.AnimatedTexture;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TexturePaletteRemapper;
@@ -22,10 +23,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultListModel;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -121,6 +124,8 @@ public final class TextureViewerDialog extends JDialog {
         panel.add(button("Cut", this::cutSelectedTrackTexture));
         panel.add(button("Copy", this::copySelectedTrackTexture));
         panel.add(button("Paste", this::pasteCopiedTrackTexture));
+        panel.add(button("Paste Composite", this::pasteCompositeTextures));
+        panel.add(button("Animate", this::editAnimatedTexture));
         panel.add(button("Purge", this::purgeMissingTrackTextures));
         return panel;
     }
@@ -440,6 +445,227 @@ public final class TextureViewerDialog extends JDialog {
         changed = true;
         updateSelectedTrackFields();
         rebuildTrackGrid();
+    }
+
+    private void pasteCompositeTextures() {
+        java.awt.datatransfer.Clipboard clipboard = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard();
+        java.awt.Image clipImage;
+        try {
+            clipImage = (java.awt.Image) clipboard.getData(java.awt.datatransfer.DataFlavor.imageFlavor);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "No image on clipboard.", "Paste Composite", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        BufferedImage image = toBufferedImage(clipImage);
+        if (image.getWidth() < 64 || image.getHeight() < 64) {
+            JOptionPane.showMessageDialog(this, "Clipboard image must be at least 64×64 pixels.", "Paste Composite", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        JTextField baseNameField = new JTextField(6);
+        JSpinner colsSpinner = new JSpinner(new SpinnerNumberModel(2, 1, 16, 1));
+        JSpinner rowsSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 16, 1));
+        JPanel form = new JPanel(new GridLayout(0, 2, 8, 4));
+        form.add(new JLabel("Base name (1–6 chars):"));
+        form.add(baseNameField);
+        form.add(new JLabel("Columns:"));
+        form.add(colsSpinner);
+        form.add(new JLabel("Rows:"));
+        form.add(rowsSpinner);
+
+        int result = JOptionPane.showConfirmDialog(this, form, "Paste Composite", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (result != JOptionPane.OK_OPTION) return;
+
+        String baseName = baseNameField.getText().trim().toUpperCase(Locale.ROOT);
+        if (baseName.isEmpty() || baseName.length() > 6) {
+            JOptionPane.showMessageDialog(this, "Base name must be 1–6 characters.", "Paste Composite", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        int cols = ((Number) colsSpinner.getValue()).intValue();
+        int rows = ((Number) rowsSpinner.getValue()).intValue();
+        if (cols * rows < 2) {
+            JOptionPane.showMessageDialog(this, "Columns × Rows must be at least 2.", "Paste Composite", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        int[] palette = buildPalette();
+        int srcTileW = image.getWidth() / cols;
+        int srcTileH = image.getHeight() / rows;
+        int tileW = Math.max(64, (srcTileW / 64) * 64);
+        int tileH = Math.max(64, (srcTileH / 64) * 64);
+
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                String name = String.format("%s%X%X.RAW", baseName, col, row);
+                BufferedImage tile = new BufferedImage(tileW, tileH, BufferedImage.TYPE_INT_ARGB);
+                java.awt.Graphics2D tg = tile.createGraphics();
+                tg.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                tg.drawImage(image.getSubimage(col * srcTileW, row * srcTileH, srcTileW, srcTileH), 0, 0, tileW, tileH, null);
+                tg.dispose();
+
+                byte[] data = quantizeToPalette(tile, palette, tileW, tileH);
+                TrackTexture texture = new TrackTexture();
+                texture.setName(name);
+                texture.setWidth(tileW);
+                texture.setHeight(tileH);
+                texture.setData(data);
+                texture.setModelTexture(false);
+
+                boolean replaced = false;
+                for (int i = 0; i < document.getTextures().size(); i++) {
+                    if (Objects.equals(normalize(document.getTextures().get(i).getName()), normalize(name))) {
+                        document.getTextures().set(i, texture);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    document.getTextures().add(texture);
+                }
+            }
+        }
+        changed = true;
+        invalidateTextureRenderCaches.run();
+        rebuildTrackGrid();
+    }
+
+    private void editAnimatedTexture() {
+        if (selectedTrackIndex < 0 || selectedTrackIndex >= document.getTextures().size()) {
+            JOptionPane.showMessageDialog(this, "Select a texture first.", "Animate", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String selectedName = document.getTextures().get(selectedTrackIndex).getName();
+
+        AnimatedTexture existing = null;
+        for (AnimatedTexture at : document.getAnimatedTextures()) {
+            if (at.getFrameTextureNames().stream().anyMatch(n -> Objects.equals(normalize(n), normalize(selectedName)))) {
+                existing = at;
+                break;
+            }
+        }
+
+        DefaultListModel<String> listModel = new DefaultListModel<>();
+        int initialPeriod = 10;
+        boolean isNew = existing == null;
+        if (!isNew) {
+            existing.getFrameTextureNames().forEach(listModel::addElement);
+            initialPeriod = existing.getPeriod();
+        } else {
+            listModel.addElement(selectedName);
+        }
+
+        JList<String> frameList = new JList<>(listModel);
+        frameList.setVisibleRowCount(6);
+        JSpinner periodSpinner = new JSpinner(new SpinnerNumberModel(initialPeriod, 1, 9999, 1));
+
+        JPanel frameButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JButton addFrame = new JButton("Add Current");
+        addFrame.addActionListener(ev -> {
+            String name = document.getTextures().get(selectedTrackIndex).getName();
+            if (!listModel.contains(name)) listModel.addElement(name);
+        });
+        JButton removeFrame = new JButton("Remove");
+        removeFrame.addActionListener(ev -> {
+            int idx = frameList.getSelectedIndex();
+            if (idx >= 0 && listModel.size() > 1) listModel.remove(idx);
+        });
+        frameButtons.add(addFrame);
+        frameButtons.add(removeFrame);
+
+        JPanel form = new JPanel(new BorderLayout(4, 4));
+        form.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        header.add(new JLabel("Period (frames):"));
+        header.add(periodSpinner);
+        form.add(header, BorderLayout.NORTH);
+        form.add(new JScrollPane(frameList), BorderLayout.CENTER);
+        form.add(frameButtons, BorderLayout.SOUTH);
+
+        JDialog dlg = new JDialog(this, "Animate Texture", true);
+        dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
+        JPanel bottomButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
+        JButton ok = new JButton("OK");
+        JButton cancel = new JButton("Cancel");
+        JButton delete = new JButton("Delete Animation");
+        delete.setEnabled(!isNew);
+        AnimatedTexture existingFinal = existing;
+
+        delete.addActionListener(ev -> {
+            document.getAnimatedTextures().remove(existingFinal);
+            changed = true;
+            dlg.dispose();
+        });
+        ok.addActionListener(ev -> {
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < listModel.size(); i++) names.add(listModel.get(i));
+            if (names.size() < 2) {
+                JOptionPane.showMessageDialog(dlg, "An animation needs at least 2 frames.", "Animate", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int period = ((Number) periodSpinner.getValue()).intValue();
+            if (!isNew) {
+                existingFinal.getFrameTextureNames().clear();
+                existingFinal.getFrameTextureNames().addAll(names);
+                existingFinal.setPeriod(period);
+            } else {
+                AnimatedTexture newAt = new AnimatedTexture();
+                newAt.setPeriod(period);
+                newAt.getFrameTextureNames().addAll(names);
+                document.getAnimatedTextures().add(newAt);
+            }
+            changed = true;
+            dlg.dispose();
+        });
+        cancel.addActionListener(ev -> dlg.dispose());
+        bottomButtons.add(delete);
+        bottomButtons.add(ok);
+        bottomButtons.add(cancel);
+
+        dlg.setLayout(new BorderLayout());
+        dlg.add(form, BorderLayout.CENTER);
+        dlg.add(bottomButtons, BorderLayout.SOUTH);
+        dlg.getRootPane().setDefaultButton(ok);
+        dlg.pack();
+        dlg.setResizable(false);
+        dlg.setLocationRelativeTo(this);
+        dlg.setVisible(true);
+    }
+
+    private static byte[] quantizeToPalette(BufferedImage image, int[] palette, int width, int height) {
+        byte[] data = new byte[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int argb = image.getRGB(x, y);
+                int r = (argb >> 16) & 0xFF;
+                int g = (argb >> 8) & 0xFF;
+                int b = argb & 0xFF;
+                int best = 0;
+                int bestDist = Integer.MAX_VALUE;
+                for (int i = 0; i < palette.length; i++) {
+                    int dr = r - ((palette[i] >> 16) & 0xFF);
+                    int dg = g - ((palette[i] >> 8) & 0xFF);
+                    int db = b - (palette[i] & 0xFF);
+                    int dist = dr * dr + dg * dg + db * db;
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = i;
+                        if (dist == 0) break;
+                    }
+                }
+                data[y * width + x] = (byte) best;
+            }
+        }
+        return data;
+    }
+
+    private static BufferedImage toBufferedImage(java.awt.Image img) {
+        if (img instanceof BufferedImage bi) return bi;
+        BufferedImage bi = new BufferedImage(img.getWidth(null), img.getHeight(null), BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = bi.createGraphics();
+        g.drawImage(img, 0, 0, null);
+        g.dispose();
+        return bi;
     }
 
     private TrackTexture textureFromFile(Path path) {

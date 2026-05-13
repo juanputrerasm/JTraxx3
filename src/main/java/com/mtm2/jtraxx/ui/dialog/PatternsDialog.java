@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.ImageIcon;
@@ -43,9 +44,11 @@ public final class PatternsDialog extends JDialog {
     private TexturePattern clipboard;
     private Path currentPath;
     private boolean changed;
+    private final Consumer<TexturePattern> onSelectForPaint;
 
-    public PatternsDialog(java.awt.Frame owner, Path initialPath) {
+    public PatternsDialog(java.awt.Frame owner, Path initialPath, Consumer<TexturePattern> onSelectForPaint) {
         super(owner, "Patterns", true);
+        this.onSelectForPaint = onSelectForPaint;
         buildUi();
         if (initialPath != null && Files.isRegularFile(initialPath)) {
             loadPatternFile(initialPath);
@@ -186,12 +189,14 @@ public final class PatternsDialog extends JDialog {
         TexturePattern pattern = selectedPattern();
         if (pattern == null) {
             labelField.setText("");
+            autoloadCheckBox.setSelected(false);
             sizeLabel.setText("No pattern selected");
             previewLabel.setIcon(null);
             previewLabel.setText("No pattern");
             return;
         }
         labelField.setText(Objects.toString(pattern.getName(), ""));
+        autoloadCheckBox.setSelected(pattern.isAutoload());
         sizeLabel.setText(pattern.getWidth() + "x" + pattern.getHeight()
                 + ", " + pattern.getTextureNames().size() + " texture reference(s)");
         previewLabel.setText("");
@@ -229,6 +234,7 @@ public final class PatternsDialog extends JDialog {
             return;
         }
         pattern.setName(labelField.getText().isBlank() ? "Pattern" : labelField.getText().strip());
+        pattern.setAutoload(autoloadCheckBox.isSelected());
         changed = true;
         rebuildPatternList(pattern.getName());
     }
@@ -294,12 +300,10 @@ public final class PatternsDialog extends JDialog {
         if (pattern == null) {
             return;
         }
-        JOptionPane.showMessageDialog(
-                this,
-                "Selected pattern: " + pattern.getName() + "\n"
-                        + "Applying it to terrain will be wired into the interactive texture editor.",
-                "Patterns",
-                JOptionPane.INFORMATION_MESSAGE);
+        if (onSelectForPaint != null) {
+            onSelectForPaint.accept(pattern);
+            dispose();
+        }
     }
 
     private String uniqueName(String baseName) {

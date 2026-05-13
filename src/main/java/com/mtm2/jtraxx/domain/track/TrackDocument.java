@@ -81,6 +81,7 @@ public final class TrackDocument {
     private final List<RaceTrackSurface> raceTrackSurfaces = new ArrayList<>();
     private final List<TrackSound> sounds = new ArrayList<>();
     private final List<AnimatedTexture> animatedTextures = new ArrayList<>();
+    private final List<TrackTextureTransition> textureTransitions = new ArrayList<>();
     private final ArenaParameters arena = new ArenaParameters();
     private byte[] ra0 = new byte[65536];
     private byte[] ra1 = new byte[65536];
@@ -436,6 +437,10 @@ public final class TrackDocument {
 
     public List<AnimatedTexture> getAnimatedTextures() {
         return animatedTextures;
+    }
+
+    public List<TrackTextureTransition> getTextureTransitions() {
+        return textureTransitions;
     }
 
     public ArenaParameters getArena() {
