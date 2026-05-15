@@ -1,6 +1,7 @@
 package com.mtm2.jtraxx.io.sit;
 
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
+import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
@@ -82,7 +83,10 @@ public final class TrackEdSitLoader {
             padTrucks(document);
         }
         progress("SIT track loaded", 95);
-        return new TrackLoadResult(document, warnings);
+        return new TrackLoadResult(
+                document,
+                warnings,
+                TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.SIT));
     }
 
     public static Path resolveTrackedRoot(Path sitPath) throws IOException {

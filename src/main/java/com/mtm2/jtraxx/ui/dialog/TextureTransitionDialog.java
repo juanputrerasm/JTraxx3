@@ -37,6 +37,7 @@ import javax.swing.WindowConstants;
 public final class TextureTransitionDialog extends JDialog {
 
     private final TrackDocument document;
+    private final boolean editable;
 
     private final DefaultListModel<String> transitionListModel = new DefaultListModel<>();
     private final JList<String> transitionList = new JList<>(transitionListModel);
@@ -56,8 +57,13 @@ public final class TextureTransitionDialog extends JDialog {
 
     @SuppressWarnings("unchecked")
     public TextureTransitionDialog(Frame owner, TrackDocument document) {
+        this(owner, document, true);
+    }
+
+    public TextureTransitionDialog(Frame owner, TrackDocument document, boolean editable) {
         super(owner, "Texture Transitions", false);
         this.document = document;
+        this.editable = editable;
 
         gridCombos = new JComboBox[9];
         for (int i = 0; i < 9; i++) {
@@ -101,6 +107,8 @@ public final class TextureTransitionDialog extends JDialog {
         JButton deleteBtn = new JButton("Delete");
         newBtn.addActionListener(e -> newTransition());
         deleteBtn.addActionListener(e -> deleteTransition());
+        newBtn.setEnabled(editable);
+        deleteBtn.setEnabled(editable);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         buttons.add(newBtn);
@@ -251,6 +259,8 @@ public final class TextureTransitionDialog extends JDialog {
                 "Apply to Terrain will be implemented in a future update.",
                 "Texture Transitions", JOptionPane.INFORMATION_MESSAGE));
         close.addActionListener(e -> dispose());
+        save.setEnabled(editable);
+        apply.setEnabled(editable);
 
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         panel.add(save);

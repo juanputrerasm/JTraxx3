@@ -1,7 +1,10 @@
 package com.mtm2.jtraxx.io.txx;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mtm2.jtraxx.app.TrackLoadPolicy;
+import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
@@ -27,7 +30,8 @@ class TxxRoundTripTest {
         source.getTextures().add(tex);
 
         byte[] payload = new TxxTrackWriter().writeToBytes(source);
-        TrackDocument read = new TxxTrackReader().readWithReport(payload, "round.txx", null).document();
+        TrackLoadResult result = new TxxTrackReader().readWithReport(payload, "round.txx", null);
+        TrackDocument read = result.document();
 
         assertEquals("Round Trip", read.getTrackName());
         assertEquals("ROUND", read.getPrefix());
@@ -36,5 +40,9 @@ class TxxRoundTripTest {
         assertEquals(256, read.getTerrain().getGridSize());
         assertEquals(1, read.getTextures().size());
         assertEquals("GRASS.RAW", read.getTextures().get(0).getName());
+        assertEquals(TrackLoadPolicy.SourceKind.TXX, result.loadPolicy().sourceKind());
+        assertTrue(result.loadPolicy().isEditable());
+        assertTrue(result.loadPolicy().canSaveTxx());
+        assertTrue(result.loadPolicy().canWritePod());
     }
 }

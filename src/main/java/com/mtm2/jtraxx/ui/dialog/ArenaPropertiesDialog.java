@@ -23,10 +23,16 @@ public final class ArenaPropertiesDialog extends JDialog {
     private final JSpinner ySpinner = new JSpinner(new SpinnerNumberModel(127, 0, 255, 1));
     private final JSpinner sxSpinner = new JSpinner(new SpinnerNumberModel(18, 1, 128, 1));
     private final JSpinner sySpinner = new JSpinner(new SpinnerNumberModel(18, 1, 128, 1));
+    private final boolean editable;
     private boolean accepted;
 
     public ArenaPropertiesDialog(Frame owner, ArenaParameters arena) {
+        this(owner, arena, true);
+    }
+
+    public ArenaPropertiesDialog(Frame owner, ArenaParameters arena, boolean editable) {
         super(owner, "Arena Properties", true);
+        this.editable = editable;
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         loadFrom(arena);
         buildUi();
@@ -41,6 +47,9 @@ public final class ArenaPropertiesDialog extends JDialog {
     }
 
     public void applyTo(ArenaParameters arena) {
+        if (!editable) {
+            return;
+        }
         arena.setArena(arenaCheckBox.isSelected());
         arena.setX(((Number) xSpinner.getValue()).intValue());
         arena.setY(((Number) ySpinner.getValue()).intValue());
@@ -94,12 +103,19 @@ public final class ArenaPropertiesDialog extends JDialog {
         content.add(form, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JButton ok = new JButton("OK");
-        ok.addActionListener(e -> { accepted = true; dispose(); });
+        arenaCheckBox.setEnabled(editable);
+        xSpinner.setEnabled(editable);
+        ySpinner.setEnabled(editable);
+        sxSpinner.setEnabled(editable);
+        sySpinner.setEnabled(editable);
+        JButton ok = new JButton(editable ? "OK" : "Close");
+        ok.addActionListener(e -> { accepted = editable; dispose(); });
         JButton cancel = new JButton("Cancel");
         cancel.addActionListener(e -> dispose());
         buttons.add(ok);
-        buttons.add(cancel);
+        if (editable) {
+            buttons.add(cancel);
+        }
         content.add(buttons, BorderLayout.SOUTH);
 
         getRootPane().setDefaultButton(ok);

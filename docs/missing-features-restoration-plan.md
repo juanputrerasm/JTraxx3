@@ -156,7 +156,7 @@ integration.
   - Toolbar now shows `New` (disabled), `Open`, `Save`, `Components`,
     `Write POD`; `Reload` remains menu-only.
 - Preferences persistence now also stores:
-  - recent track MRU (max 4 POD/TXX/SIT) in JSON with a File submenu loader,
+  - recent track MRU (max 10 POD/TXX/SIT) in JSON with a File submenu loader,
   - sidebar expand/collapse states for `View` and `Camera`,
   - debounced auto-save snapshots for View/Camera sidebar controls.
 - Sidebar order now pins `View` and `Camera` above mode-specific panels. Panel
@@ -300,7 +300,7 @@ integration.
   menus and toolbar were updated per Traxx layout (disabled New, moved Extract
   Models and Art, removed toolbar Reload, added Components/Write POD). 3D
   crosshair graphic was removed and renamed to coordinate-label toggle in
-  Preferences. Preferences now also persist recent tracks (max 4) and View/
+  Preferences. Preferences now also persist recent tracks (max 10) and View/
   Camera panel state with auto-save. `mvn -q -DskipTests compile` passes.
 - 2026-04-25: Reworked Object/Model editing toward Traxx behavior. Object mode
   right-click opens a context menu with Insert/Delete/Properties/Copy/Paste and

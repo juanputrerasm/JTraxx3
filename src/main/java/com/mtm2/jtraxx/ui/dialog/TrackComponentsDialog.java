@@ -67,13 +67,20 @@ public final class TrackComponentsDialog extends JDialog {
     private final JLabel smallPreviewLabel = new JLabel("No image", JLabel.CENTER);
     private final JLabel largePreviewLabel = new JLabel("No image", JLabel.CENTER);
     private final JLabel musicStatusLabel = new JLabel();
+    private final JButton arenaButton = new JButton("Arena Settings...");
+    private final boolean editable;
     private byte[] smallBitmap;
     private byte[] largeBitmap;
     private boolean accepted;
 
     public TrackComponentsDialog(Frame owner, TrackDocument document, BufferedImage appIcon) {
+        this(owner, document, appIcon, true);
+    }
+
+    public TrackComponentsDialog(Frame owner, TrackDocument document, BufferedImage appIcon, boolean editable) {
         super(owner, "Track Components", true);
         this.document = document;
+        this.editable = editable;
         if (appIcon != null) {
             setIconImage(appIcon);
         }
@@ -141,6 +148,8 @@ public final class TrackComponentsDialog extends JDialog {
         browseButton.addActionListener(event -> chooseBitmap());
         JButton stockButton = new JButton("Stock Icon...");
         stockButton.addActionListener(event -> chooseStockIcon());
+        browseButton.setEnabled(editable);
+        stockButton.setEnabled(editable);
         JPanel right = new JPanel();
         right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
         JPanel bitmapButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
@@ -226,11 +235,12 @@ public final class TrackComponentsDialog extends JDialog {
         panel.add(form, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        JButton arenaButton = new JButton("Arena Settings...");
         arenaButton.addActionListener(event -> openArenaSettings());
+        arenaButton.setEnabled(editable && document.getTrackOrigin() == TrackOrigin.MTM2);
         buttons.add(arenaButton);
         JButton okButton = new JButton("OK");
         okButton.addActionListener(event -> applyAndClose());
+        okButton.setEnabled(editable);
         JButton cancelButton = new JButton("Cancel");
         cancelButton.addActionListener(event -> dispose());
         buttons.add(okButton);
@@ -254,16 +264,14 @@ public final class TrackComponentsDialog extends JDialog {
         soundThemeCombo.setSelectedIndex(slotToComboIndex(document.getAmbientSound()));
         smallBitmap = document.getSmallBitmap();
         largeBitmap = document.getLargeBitmap();
-        if (StockIconPickerDialog.isStockIconBlock(largeBitmap)) {
-            String iconName = StockIconPickerDialog.decodeIconName(largeBitmap);
+        if (StockIconPickerDialog.isStockIconBlock(smallBitmap)) {
+            String iconName = StockIconPickerDialog.decodeIconName(smallBitmap);
             smallPreviewLabel.setIcon(null);
             smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
-            largePreviewLabel.setIcon(null);
-            largePreviewLabel.setText("<html><center>" + iconName + "</center></html>");
         } else {
             updatePreview(smallPreviewLabel, smallBitmap, SMALL_WIDTH, SMALL_HEIGHT);
-            updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
         }
+        updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
         musicStatusLabel.setText(document.getMusicData() != null && document.getMusicData().length > 0 ? "Embedded" : "None");
         String backdropName = document.getBackdrop() != null ? document.getBackdrop().getName() : NO_BACKDROP;
         backdropCombo.setSelectedItem(backdropName != null ? backdropName : NO_BACKDROP);
@@ -285,6 +293,17 @@ public final class TrackComponentsDialog extends JDialog {
                 case RUMBLE -> rumbleButton.setSelected(true);
             }
         }
+        trackNameField.setEnabled(editable);
+        commentField.setEnabled(editable);
+        paletteField.setEnabled(editable);
+        waterLevelSpinner.setEnabled(editable);
+        soundThemeCombo.setEnabled(editable);
+        backdropCombo.setEnabled(editable);
+        unknownButton.setEnabled(editable);
+        dragButton.setEnabled(editable);
+        circuitButton.setEnabled(editable);
+        rallyButton.setEnabled(editable);
+        rumbleButton.setEnabled(editable);
     }
 
     private void chooseBitmap() {
@@ -300,11 +319,8 @@ public final class TrackComponentsDialog extends JDialog {
                 throw new IllegalArgumentException("Unsupported image format");
             }
             BufferedImage largeCanvas = UiImageSupport.fitToCanvas(source, LARGE_WIDTH, LARGE_HEIGHT, Color.BLACK);
-            BufferedImage smallCanvas = UiImageSupport.fitToCanvas(source, SMALL_WIDTH, SMALL_HEIGHT, Color.BLACK);
             largeBitmap = UiImageSupport.encodePng(largeCanvas);
-            smallBitmap = UiImageSupport.encodePng(smallCanvas);
             updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
-            updatePreview(smallPreviewLabel, smallBitmap, SMALL_WIDTH, SMALL_HEIGHT);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Failed to load image:\n" + ex.getMessage(), "Track Components", JOptionPane.ERROR_MESSAGE);
         }
@@ -316,13 +332,10 @@ public final class TrackComponentsDialog extends JDialog {
         picker.setVisible(true);
         byte[] selected = picker.selectedLargeBitmap();
         if (selected != null) {
-            largeBitmap = selected;
-            smallBitmap = null;
+            smallBitmap = selected;
             String iconName = picker.selectedIconName();
             smallPreviewLabel.setIcon(null);
             smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
-            largePreviewLabel.setIcon(null);
-            largePreviewLabel.setText("<html><center>" + iconName + "</center></html>");
         }
     }
 
@@ -368,9 +381,17 @@ public final class TrackComponentsDialog extends JDialog {
     }
 
     private void openArenaSettings() {
+        if (document.getTrackOrigin() != TrackOrigin.MTM2) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Arena settings are only available for MTM2 tracks.",
+                    "Track Components",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         ArenaParameters arena = document.getArena();
         ArenaPropertiesDialog dlg = new ArenaPropertiesDialog(
-                (java.awt.Frame) getOwner(), arena);
+                (java.awt.Frame) getOwner(), arena, true);
         if (dlg.showDialog()) {
             dlg.applyTo(arena);
         }

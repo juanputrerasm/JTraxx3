@@ -32,7 +32,8 @@ public final class TrackImporterRegistry {
                         opened != null
                                 ? loader.load(opened.archive(), request.source(), request.trackIndex())
                                 : loader.load(request.source(), request.trackIndex()),
-                        List.of());
+                        List.of(),
+                        TrackLoadPolicy.viewOnly(TrackLoadPolicy.SourceKind.POD));
             }
         });
         importers.add(new ExtensionTrackImporter(".txx") {
@@ -44,7 +45,10 @@ public final class TrackImporterRegistry {
                         preferences.artFolder(),
                         preferences.modelsFolder())
                         .readWithReport(request.source());
-                return new TrackImportResult(result.document(), result.warnings());
+                return new TrackImportResult(
+                        result.document(),
+                        result.warnings(),
+                        TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.TXX));
             }
         });
         importers.add(new ExtensionTrackImporter(".sit") {
@@ -52,7 +56,10 @@ public final class TrackImporterRegistry {
             public TrackImportResult importTrack(TrackImportRequest request) throws IOException {
                 TrackLoadResult result = new TrackEdSitLoader(request.progressListener())
                         .loadWithReport(request.source());
-                return new TrackImportResult(result.document(), result.warnings());
+                return new TrackImportResult(
+                        result.document(),
+                        result.warnings(),
+                        TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.SIT));
             }
         });
         return new TrackImporterRegistry(importers);

@@ -13,6 +13,25 @@ public final class GroundBoxPickSupport {
 
     private static final float ALTITUDE_SCALE = 3.0f;
 
+    /** Face quad vertex indices into the 8-corner prism (matches SoftwareGroundBoxRenderer winding). */
+    private static final int[][] FACE_VERTS = {
+        {4, 5, 1, 0}, // 0: Front  (Y-)
+        {6, 7, 3, 2}, // 1: Back   (Y+)
+        {5, 6, 2, 1}, // 2: Right  (X+)
+        {7, 4, 0, 3}, // 3: Left   (X-)
+        {4, 5, 6, 7}, // 4: Top
+        {0, 1, 2, 3}  // 5: Bottom
+    };
+
+    private static final Vec3[] FACE_NORMALS = {
+        new Vec3( 0, -1,  0),
+        new Vec3( 0,  1,  0),
+        new Vec3( 1,  0,  0),
+        new Vec3(-1,  0,  0),
+        new Vec3( 0,  0,  1),
+        new Vec3( 0,  0, -1)
+    };
+
     private GroundBoxPickSupport() {
     }
 
@@ -128,5 +147,89 @@ public final class GroundBoxPickSupport {
             return Integer.MAX_VALUE - 1;
         }
         return (int) Math.ceil(distSq);
+    }
+
+    /**
+     * Returns the index (0–5) of the face under {@code (frameX, frameY)}, or -1 if none.
+     * Face indices match {@link SoftwareGroundBoxRenderer}: 0=Front(Y-), 1=Back(Y+),
+     * 2=Right(X+), 3=Left(X-), 4=Top, 5=Bottom.
+     */
+    public static int screenPickFace(
+            ViewportDefinition viewport, TrackGroundBox groundBox, int frameX, int frameY) {
+        if (viewport.projectionMode() == ViewportDefinition.ProjectionMode.TOP_DOWN) {
+            return topDownPickFace(viewport, groundBox, frameX, frameY);
+        }
+        return perspectivePickFace(viewport, groundBox, frameX, frameY);
+    }
+
+    private static int topDownPickFace(
+            ViewportDefinition viewport, TrackGroundBox groundBox, int frameX, int frameY) {
+        Projection proj = Projection.fromViewport(viewport, viewport.width(), viewport.height());
+        int minWx = groundBox.getX() * ViewportDefinition.GRID_CELL_SIZE;
+        int minWy = groundBox.getY() * ViewportDefinition.GRID_CELL_SIZE;
+        int maxWx = minWx + groundBox.getWidth() * ViewportDefinition.GRID_CELL_SIZE;
+        int maxWy = minWy + groundBox.getHeight() * ViewportDefinition.GRID_CELL_SIZE;
+        int pMinX = Math.min(proj.worldToPixelX(minWx), proj.worldToPixelX(maxWx));
+        int pMaxX = Math.max(proj.worldToPixelX(minWx), proj.worldToPixelX(maxWx));
+        int pMinY = Math.min(proj.worldToPixelY(minWy), proj.worldToPixelY(maxWy));
+        int pMaxY = Math.max(proj.worldToPixelY(minWy), proj.worldToPixelY(maxWy));
+        return (frameX >= pMinX && frameX <= pMaxX && frameY >= pMinY && frameY <= pMaxY) ? 4 : -1;
+    }
+
+    private static int perspectivePickFace(
+            ViewportDefinition viewport, TrackGroundBox groundBox, int frameX, int frameY) {
+        PerspectiveCamera camera = PerspectiveCamera.fromViewport(viewport, viewport.width(), viewport.height());
+        Vec3[] corners = groundBoxWorldCorners(groundBox);
+        float[] sx = new float[8];
+        float[] sy = new float[8];
+        float[] sd = new float[8];
+        boolean[] prj = new boolean[8];
+        for (int i = 0; i < 8; i++) {
+            ProjectedVertex p = camera.project(corners[i]);
+            if (p != null) {
+                sx[i] = p.screenX();
+                sy[i] = p.screenY();
+                sd[i] = p.depth();
+                prj[i] = true;
+            }
+        }
+        int bestFace = -1;
+        float bestDepth = Float.MAX_VALUE;
+        for (int f = 0; f < 6; f++) {
+            int[] verts = FACE_VERTS[f];
+            if (camera.position().subtract(corners[verts[0]]).dot(FACE_NORMALS[f]) <= 0.0f) {
+                continue;
+            }
+            boolean allOk = true;
+            for (int vi : verts) {
+                if (!prj[vi]) {
+                    allOk = false;
+                    break;
+                }
+            }
+            if (!allOk) {
+                continue;
+            }
+            boolean hit = pointInTriangle2D(frameX, frameY,
+                            sx[verts[0]], sy[verts[0]], sx[verts[1]], sy[verts[1]], sx[verts[2]], sy[verts[2]])
+                       || pointInTriangle2D(frameX, frameY,
+                            sx[verts[0]], sy[verts[0]], sx[verts[2]], sy[verts[2]], sx[verts[3]], sy[verts[3]]);
+            if (hit && sd[verts[0]] < bestDepth) {
+                bestDepth = sd[verts[0]];
+                bestFace = f;
+            }
+        }
+        return bestFace;
+    }
+
+    private static boolean pointInTriangle2D(
+            float px, float py,
+            float ax, float ay, float bx, float by, float cx, float cy) {
+        float d1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        float d2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+        float d3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+        boolean hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+        boolean hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+        return !(hasNeg && hasPos);
     }
 }

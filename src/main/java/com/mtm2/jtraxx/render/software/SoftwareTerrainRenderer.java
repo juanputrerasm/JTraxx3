@@ -205,24 +205,37 @@ final class SoftwareTerrainRenderer {
         int maxGridX = clamp((viewport.cameraWorldX() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
         int minGridY = clamp((viewport.cameraWorldY() - farClip) / ViewportDefinition.GRID_CELL_SIZE, 0, Math.max(0, maxCell - 1));
         int maxGridY = clamp((viewport.cameraWorldY() + farClip) / ViewportDefinition.GRID_CELL_SIZE, 1, maxCell);
-        float worldMax = trackWorldExtent;
-        float y0 = Math.max(0, minGridY * (float) ViewportDefinition.GRID_CELL_SIZE);
-        float y1 = Math.min(worldMax, (maxGridY + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
-        float x0 = Math.max(0, minGridX * (float) ViewportDefinition.GRID_CELL_SIZE);
-        float x1 = Math.min(worldMax, (maxGridX + 1) * (float) ViewportDefinition.GRID_CELL_SIZE);
+        for (int gy = minGridY; gy < maxGridY && gy < maxCell; gy++) {
+            for (int gx = minGridX; gx < maxGridX && gx < maxCell; gx++) {
+                if (!terrainCellSubmerged(document, raw, gx, gy, terrainGridCells, waterZ)) {
+                    continue;
+                }
+                Vec3 a = new Vec3(gx * ViewportDefinition.GRID_CELL_SIZE, gy * ViewportDefinition.GRID_CELL_SIZE, waterZ);
+                Vec3 b = new Vec3((gx + 1) * ViewportDefinition.GRID_CELL_SIZE, gy * ViewportDefinition.GRID_CELL_SIZE, waterZ);
+                Vec3 c = new Vec3((gx + 1) * ViewportDefinition.GRID_CELL_SIZE, (gy + 1) * ViewportDefinition.GRID_CELL_SIZE, waterZ);
+                Vec3 d = new Vec3(gx * ViewportDefinition.GRID_CELL_SIZE, (gy + 1) * ViewportDefinition.GRID_CELL_SIZE, waterZ);
+                if (!terrainQuadMayBeVisible(camera, a, b, d, c, width, height)) {
+                    continue;
+                }
+                drawWorldLineDepthTested(pixels, depthBuffer, width, height, camera, a, b, FLAT_WATER_PLANE_GRID);
+                drawWorldLineDepthTested(pixels, depthBuffer, width, height, camera, b, c, FLAT_WATER_PLANE_GRID);
+                drawWorldLineDepthTested(pixels, depthBuffer, width, height, camera, c, d, FLAT_WATER_PLANE_GRID);
+                drawWorldLineDepthTested(pixels, depthBuffer, width, height, camera, d, a, FLAT_WATER_PLANE_GRID);
+            }
+        }
+    }
 
-        for (int gx = minGridX; gx <= maxGridX + 1 && gx <= maxCell; gx++) {
-            float wx = gx * (float) ViewportDefinition.GRID_CELL_SIZE;
-            drawWorldLineDepthTested(
-                    pixels, depthBuffer, width, height, camera,
-                    new Vec3(wx, y0, waterZ), new Vec3(wx, y1, waterZ), FLAT_WATER_PLANE_GRID);
-        }
-        for (int gy = minGridY; gy <= maxGridY + 1 && gy <= maxCell; gy++) {
-            float wy = gy * (float) ViewportDefinition.GRID_CELL_SIZE;
-            drawWorldLineDepthTested(
-                    pixels, depthBuffer, width, height, camera,
-                    new Vec3(x0, wy, waterZ), new Vec3(x1, wy, waterZ), FLAT_WATER_PLANE_GRID);
-        }
+    private boolean terrainCellSubmerged(
+            TrackDocument document,
+            byte[] raw,
+            int gx,
+            int gy,
+            int terrainGridCells,
+            float waterZ) {
+        return terrainPoint(document, raw, gx, gy, terrainGridCells).z() < waterZ
+                && terrainPoint(document, raw, gx + 1, gy, terrainGridCells).z() < waterZ
+                && terrainPoint(document, raw, gx, gy + 1, terrainGridCells).z() < waterZ
+                && terrainPoint(document, raw, gx + 1, gy + 1, terrainGridCells).z() < waterZ;
     }
 
     private int effectivePerspectiveTerrainMeshStep(

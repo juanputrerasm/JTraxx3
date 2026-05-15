@@ -6,5 +6,5 @@ import java.util.List;
 /**
  * Loaded track plus any non-fatal import issues.
  */
-public record TrackLoadResult(TrackDocument document, List<String> warnings) {
+public record TrackLoadResult(TrackDocument document, List<String> warnings, TrackLoadPolicy loadPolicy) {
 }

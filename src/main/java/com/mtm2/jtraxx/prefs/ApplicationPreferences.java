@@ -27,6 +27,7 @@ public record ApplicationPreferences(
         boolean showGroundBoxes,
         boolean showModelGrid,
         boolean showGroundBoxGrid,
+        boolean terrainOccludesObjectAndGroundBoxGrids,
         boolean showSelectionText,
         boolean showViewportCoordinateLabel,
         boolean showWater,
@@ -73,6 +74,7 @@ public record ApplicationPreferences(
                 null,
                 null,
                 60,
+                true,
                 true,
                 true,
                 true,
@@ -155,6 +157,10 @@ public record ApplicationPreferences(
                 booleanValue(json, "showGroundBoxes", d.showGroundBoxes()),
                 booleanValue(json, "showModelGrid", d.showModelGrid()),
                 booleanValue(json, "showGroundBoxGrid", d.showGroundBoxGrid()),
+                booleanValue(
+                        json,
+                        "terrainOccludesObjectAndGroundBoxGrids",
+                        d.terrainOccludesObjectAndGroundBoxGrids()),
                 booleanValue(json, "showSelectionText", d.showSelectionText()),
                 booleanValue(
                         json,
@@ -213,6 +219,7 @@ public record ApplicationPreferences(
                 + "  \"showGroundBoxes\": " + showGroundBoxes + ",\n"
                 + "  \"showModelGrid\": " + showModelGrid + ",\n"
                 + "  \"showGroundBoxGrid\": " + showGroundBoxGrid + ",\n"
+                + "  \"terrainOccludesObjectAndGroundBoxGrids\": " + terrainOccludesObjectAndGroundBoxGrids + ",\n"
                 + "  \"showSelectionText\": " + showSelectionText + ",\n"
                 + "  \"showViewportCoordinateLabel\": " + showViewportCoordinateLabel + ",\n"
                 + "  \"showWater\": " + showWater + ",\n"
@@ -247,7 +254,7 @@ public record ApplicationPreferences(
                 + "}\n";
     }
 
-    /** Most-recent-first; keeps at most four distinct paths. */
+    /** Most-recent-first; keeps at most ten distinct paths. */
     public ApplicationPreferences withRecentTrackLoaded(Path path) {
         if (path == null) {
             return this;
@@ -290,6 +297,7 @@ public record ApplicationPreferences(
                 showGroundBoxes,
                 showModelGrid,
                 showGroundBoxGrid,
+                terrainOccludesObjectAndGroundBoxGrids,
                 showSelectionText,
                 showViewportCoordinateLabel,
                 showWater,
@@ -361,6 +369,7 @@ public record ApplicationPreferences(
                 showGroundBoxes,
                 showModelGrid,
                 showGroundBoxGrid,
+                terrainOccludesObjectAndGroundBoxGrids,
                 showSelectionText,
                 showViewportCoordinateLabel,
                 showWater,

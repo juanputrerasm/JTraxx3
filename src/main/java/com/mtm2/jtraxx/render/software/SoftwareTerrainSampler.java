@@ -169,9 +169,16 @@ final class SoftwareTerrainSampler {
     private int readTextureIndex(TrackDocument document, byte[] clr, int terrainIndex) {
         int stride = document.getTerrain().getClrBytesPerCell();
         if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
-            int b = Byte.toUnsignedInt(clr[terrainIndex]);
             TrackOrigin o = document.getTrackOrigin();
             if (o == TrackOrigin.TERMINAL_VELOCITY) {
+                int gridSize = document.getTerrain().getGridSize();
+                int gx = terrainIndex % gridSize;
+                int gy = terrainIndex / gridSize;
+                int clrIndex = gy + gx * gridSize;
+                if (clrIndex < 0 || clrIndex >= clr.length) {
+                    return -1;
+                }
+                int b = Byte.toUnsignedInt(clr[clrIndex]);
                 int idx6 = b & 0x3F;
                 int textureCount = document.getTextures().size();
                 if (textureCount > 0 && idx6 < textureCount) {
@@ -182,6 +189,7 @@ final class SoftwareTerrainSampler {
                 }
                 return idx6;
             }
+            int b = Byte.toUnsignedInt(clr[terrainIndex]);
             if (clrPacked6Texture2Rotation(document, b)) {
                 return b & 0x3F;
             }
@@ -217,9 +225,16 @@ final class SoftwareTerrainSampler {
     private int readTextureAlignment(TrackDocument document, byte[] clr, int terrainIndex) {
         int stride = document.getTerrain().getClrBytesPerCell();
         if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
-            int b = Byte.toUnsignedInt(clr[terrainIndex]);
             TrackOrigin o = document.getTrackOrigin();
             if (o == TrackOrigin.TERMINAL_VELOCITY) {
+                int gridSize = document.getTerrain().getGridSize();
+                int gx = terrainIndex % gridSize;
+                int gy = terrainIndex / gridSize;
+                int clrIndex = gy + gx * gridSize;
+                if (clrIndex < 0 || clrIndex >= clr.length) {
+                    return 0;
+                }
+                int b = Byte.toUnsignedInt(clr[clrIndex]);
                 int idx6 = b & 0x3F;
                 int textureCount = document.getTextures().size();
                 if (textureCount <= 0 || idx6 < textureCount) {
@@ -227,6 +242,7 @@ final class SoftwareTerrainSampler {
                 }
                 return 0;
             }
+            int b = Byte.toUnsignedInt(clr[terrainIndex]);
             if (clrPacked6Texture2Rotation(document, b)) {
                 int rot = (b >>> 6) & 3;
                 return rot << 14;

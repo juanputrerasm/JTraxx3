@@ -12,11 +12,17 @@ import java.awt.GridLayout;
 
 public final class WeatherMaskDialog extends JDialog {
     private final JCheckBox[] boxes = new JCheckBox[9];
+    private final boolean editable;
     private int mask;
     private boolean accepted;
 
     public WeatherMaskDialog(Frame owner, int initialMask) {
+        this(owner, initialMask, true);
+    }
+
+    public WeatherMaskDialog(Frame owner, int initialMask, boolean editable) {
         super(owner, "Weather Mask", true);
+        this.editable = editable;
         this.mask = initialMask == 0 ? 0x0001 : initialMask;
         buildUi();
         loadMask();
@@ -53,6 +59,7 @@ public final class WeatherMaskDialog extends JDialog {
                 }
             });
             boxes[i].setToolTipText("Bit " + bit);
+            boxes[i].setEnabled(editable);
             grid.add(boxes[i]);
         }
         content.add(grid, BorderLayout.CENTER);
@@ -68,6 +75,8 @@ public final class WeatherMaskDialog extends JDialog {
             mask = 0x0001;
             loadMask();
         });
+        allowAll.setEnabled(editable);
+        onlyClear.setEnabled(editable);
         shortcuts.add(allowAll);
         shortcuts.add(onlyClear);
         content.add(shortcuts, BorderLayout.NORTH);
@@ -79,6 +88,7 @@ public final class WeatherMaskDialog extends JDialog {
             accepted = true;
             dispose();
         });
+        ok.setEnabled(editable);
         JButton cancel = new JButton("Cancel");
         cancel.addActionListener(event -> dispose());
         buttons.add(ok);
@@ -102,6 +112,5 @@ public final class WeatherMaskDialog extends JDialog {
         }
     }
 }
-
 
 

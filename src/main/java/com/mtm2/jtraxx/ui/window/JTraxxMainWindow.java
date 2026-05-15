@@ -11,6 +11,7 @@ import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.app.OpenedTrackPod;
+import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.TrackDocumentLoader;
 import com.mtm2.jtraxx.app.TrackFileService;
 import com.mtm2.jtraxx.app.TrackFileService.ExtractionResult;
@@ -142,6 +143,10 @@ public final class JTraxxMainWindow extends JFrame {
     private static final String APP_VERSION = "0.7.0";
     /** Max screen distance² for 3D ground-box hit (slightly generous for prism edges). */
     private static final int GROUND_BOX_PICK_MAX_DIST_SQ = 55 * 55;
+    /** Face quad vertex indices into the 8-corner prism — mirrors GroundBoxPickSupport.FACE_VERTS. */
+    private static final int[][] GROUND_BOX_FACE_VERTS = {
+        {4, 5, 1, 0}, {6, 7, 3, 2}, {5, 6, 2, 1}, {7, 4, 0, 3}, {4, 5, 6, 7}, {0, 1, 2, 3}
+    };
     /** Fallback render size when the viewport panel has not been laid out yet. */
     private static final int DEFAULT_VIEWPORT_WIDTH = 1024;
     private static final int DEFAULT_VIEWPORT_HEIGHT = 768;
@@ -177,6 +182,8 @@ public final class JTraxxMainWindow extends JFrame {
     private final JCheckBox showGroundBoxesCheckBox = new JCheckBox("Ground boxes", true);
     private final JCheckBox showModelGridCheckBox = new JCheckBox("Object grid", true);
     private final JCheckBox showGroundBoxGridCheckBox = new JCheckBox("Ground box grid", true);
+    private final JCheckBox terrainOccludesObjectAndGroundBoxGridsCheckBox =
+            new JCheckBox("Terrain-occlude object/groundbox grids", true);
     private final JCheckBox showColliderBoxesCheckBox = new JCheckBox("Collider boxes", true);
     private final JCheckBox showShadowsCheckBox = new JCheckBox("Shadows", true);
     private boolean showHellbenderUndergroundDefObjects;
@@ -255,6 +262,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private TrackDocument currentDocument;
     private Path currentSource;
+    private TrackLoadPolicy currentLoadPolicy = TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.TXX);
     private boolean pendingConvertToMtm2;
     private JMenu recentTracksMenu;
     private JToggleButton sidebarViewToggle;
@@ -291,6 +299,8 @@ public final class JTraxxMainWindow extends JFrame {
     private CourseEndpointPick hoveredCourseEndpoint;
     private CourseEndpointPick draggingCourseEndpoint;
     private int selectedCourseEditSegmentIndex = -1;
+    private int hoveredGroundBoxIndex = -1;
+    private int hoveredGroundBoxFaceIndex = -1;
     private String selectedPaintTextureName;
     private TexturePattern selectedPaintPattern;
     private int[] textureAreaClipboard;
@@ -384,6 +394,7 @@ public final class JTraxxMainWindow extends JFrame {
             openTrack(initialPath, false);
         } else {
             refreshLabels();
+            updateEditingUiState();
         }
     }
 
@@ -717,6 +728,7 @@ public final class JTraxxMainWindow extends JFrame {
         showGroundBoxesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showModelGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showGroundBoxGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        terrainOccludesObjectAndGroundBoxGridsCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showColliderBoxesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showWaterCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showShadowsCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -729,6 +741,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(showGroundBoxesCheckBox);
         panel.add(showModelGridCheckBox);
         panel.add(showGroundBoxGridCheckBox);
+        panel.add(terrainOccludesObjectAndGroundBoxGridsCheckBox);
         panel.add(showColliderBoxesCheckBox);
         panel.add(showWaterCheckBox);
         panel.add(showShadowsCheckBox);
@@ -854,6 +867,7 @@ public final class JTraxxMainWindow extends JFrame {
                 showGroundBoxesCheckBox.isSelected(),
                 showModelGridCheckBox.isSelected(),
                 showGroundBoxGridCheckBox.isSelected(),
+                terrainOccludesObjectAndGroundBoxGridsCheckBox.isSelected(),
                 showSelectionText,
                 showViewportCoordinateLabel,
                 showWaterCheckBox.isSelected(),
@@ -963,6 +977,8 @@ public final class JTraxxMainWindow extends JFrame {
         showModelGridCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
         showGroundBoxGridCheckBox.addActionListener(event -> rerender());
         showGroundBoxGridCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
+        terrainOccludesObjectAndGroundBoxGridsCheckBox.addActionListener(event -> rerender());
+        terrainOccludesObjectAndGroundBoxGridsCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
         showColliderBoxesCheckBox.addActionListener(event -> rerender());
         showColliderBoxesCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
         showWaterCheckBox.addActionListener(event -> rerender());
@@ -986,6 +1002,7 @@ public final class JTraxxMainWindow extends JFrame {
         installViewportRefocus(showGroundBoxesCheckBox);
         installViewportRefocus(showModelGridCheckBox);
         installViewportRefocus(showGroundBoxGridCheckBox);
+        installViewportRefocus(terrainOccludesObjectAndGroundBoxGridsCheckBox);
         installViewportRefocus(showColliderBoxesCheckBox);
         installViewportRefocus(showWaterCheckBox);
         installViewportRefocus(showShadowsCheckBox);
@@ -1425,6 +1442,7 @@ public final class JTraxxMainWindow extends JFrame {
             }
         }
         currentDocument = fileService.createNewTrack();
+        currentLoadPolicy = TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.TXX);
         commandHistory.clear();
         currentSource = null;
         currentTrackIndex = 0;
@@ -1435,6 +1453,7 @@ public final class JTraxxMainWindow extends JFrame {
         refreshLabels();
         rebuildCoursePanel();
         rebuildSceneBrowser();
+        updateEditingUiState();
         rerender();
         statusLabel.setText("New blank track created");
     }
@@ -1498,6 +1517,7 @@ public final class JTraxxMainWindow extends JFrame {
         refreshLabels();
         rebuildCoursePanel();
         rebuildSceneBrowser();
+        updateEditingUiState();
         rerender();
         beginLoadingProgress("Opening " + path.getFileName(), 0);
         final OpenedTrackPod openedPodForWorker = openedPod;
@@ -1698,6 +1718,10 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("Load a track before saving a TXX file.");
             return;
         }
+        if (!currentLoadPolicy.canSaveTxx()) {
+            showPlaceholder("This track is view-only. Only standalone TXX and SIT-loaded tracks can be saved.");
+            return;
+        }
         JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
         String baseName = currentSource != null ? currentSource.getFileName().toString() : "track";
         int dot = baseName.lastIndexOf('.');
@@ -1720,6 +1744,10 @@ public final class JTraxxMainWindow extends JFrame {
     private void writePodFile() {
         if (currentDocument == null) {
             showPlaceholder("Load a track before writing a POD file.");
+            return;
+        }
+        if (!currentLoadPolicy.canWritePod()) {
+            showPlaceholder("This track is view-only. POD-loaded tracks cannot be rewritten.");
             return;
         }
         JFileChooser chooser = new JFileChooser(folderOrNull(currentSource != null ? currentSource.getParent() : preferences.podFolder()));
@@ -1807,10 +1835,11 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("No track is loaded yet.");
             return;
         }
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         new PaletteEditorDialog(this, currentDocument.getPalette(), () -> {
             renderer.invalidateTextureArgbCaches();
             rerender();
-        }).setVisible(true);
+        }, editable).setVisible(true);
     }
 
     private void showTextureTransitions() {
@@ -1818,7 +1847,8 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("No track is loaded yet.");
             return;
         }
-        new TextureTransitionDialog(this, currentDocument).setVisible(true);
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
+        new TextureTransitionDialog(this, currentDocument, editable).setVisible(true);
     }
 
     private void undo() {
@@ -1939,7 +1969,8 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("No track is loaded yet.");
             return;
         }
-        TrackComponentsDialog dialog = new TrackComponentsDialog(this, currentDocument, appIconImage);
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
+        TrackComponentsDialog dialog = new TrackComponentsDialog(this, currentDocument, appIconImage, editable);
         if (dialog.showDialog()) {
             refreshLabels();
             rebuildSceneBrowser(currentSelectedKey());
@@ -1954,7 +1985,8 @@ public final class JTraxxMainWindow extends JFrame {
             showPlaceholder("Load a track before editing the weather mask.");
             return;
         }
-        WeatherMaskDialog dialog = new WeatherMaskDialog(this, currentDocument.getWeatherMask());
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
+        WeatherMaskDialog dialog = new WeatherMaskDialog(this, currentDocument.getWeatherMask(), editable);
         if (dialog.showDialog()) {
             currentDocument.setWeatherMask(dialog.mask());
             statusLabel.setText("Updated weather mask");
@@ -1965,6 +1997,9 @@ public final class JTraxxMainWindow extends JFrame {
     private void generateRandomTerrain() {
         if (currentDocument == null) {
             showPlaceholder("Load a track before generating terrain.");
+            return;
+        }
+        if (!ensureTrackEditable("This track is view-only. Terrain generation is disabled.")) {
             return;
         }
         RandomTerrainDialog dialog = new RandomTerrainDialog(this);
@@ -1981,6 +2016,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void insertBoxAtLastPick() {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null) {
             showPlaceholder("Load a track before inserting a box.");
             return;
@@ -2010,6 +2048,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void insertGroundBoxAtLastPick() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null) {
             showPlaceholder("Load a track before inserting a ground box.");
             return;
@@ -2045,6 +2086,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void deleteSelectedObject() {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null || currentDocument == null) {
             return;
@@ -2072,6 +2116,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void showSelectedObjectProperties() {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null) {
             return;
@@ -2103,6 +2150,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void pasteObjectAtLastPick() {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null || objectClipboard == null || lastTerrainPick == null) {
             return;
         }
@@ -2130,6 +2180,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void deleteSelectedGroundBox() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null || !(selected.target() instanceof TrackGroundBox)) {
             return;
@@ -2156,11 +2209,17 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void cutSelectedGroundBox() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         copySelectedGroundBox();
         deleteSelectedGroundBox();
     }
 
     private void pasteGroundBoxAtLastPick() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null || groundBoxClipboard == null || lastTerrainPick == null) {
             return;
         }
@@ -2176,6 +2235,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void rotateSelectedGroundBox() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         TrackGroundBox groundBox = selectedGroundBox();
         if (groundBox == null) {
             return;
@@ -2189,6 +2251,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void mirrorSelectedGroundBox() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         TrackGroundBox groundBox = selectedGroundBox();
         if (groundBox == null) {
             return;
@@ -2198,6 +2263,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private boolean nudgeSelectedObjectXY(int dx, int dy) {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return false;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null) {
             return false;
@@ -2226,6 +2294,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private boolean nudgeSelectedObjectZ(int step, int direction) {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return false;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null) {
             return false;
@@ -2268,6 +2339,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private boolean resizeSelectedBox(int dimension, int direction, int multiplier) {
+        if (!ensureTrackEditable("This track is view-only. Object editing is disabled.")) {
+            return false;
+        }
         SceneItem selected = sceneList.getSelectedValue();
         if (selected == null || !(selected.target() instanceof TrackBox box)) {
             return false;
@@ -2577,6 +2651,8 @@ public final class JTraxxMainWindow extends JFrame {
         JCheckBox dialogShowGroundBoxes = new JCheckBox("Ground boxes", showGroundBoxesCheckBox.isSelected());
         JCheckBox dialogShowModelGrid = new JCheckBox("Model grid", showModelGridCheckBox.isSelected());
         JCheckBox dialogShowGroundBoxGrid = new JCheckBox("Ground box grid", showGroundBoxGridCheckBox.isSelected());
+        JCheckBox dialogTerrainOccludesObjectAndGroundBoxGrids =
+                new JCheckBox("Terrain-occlude object/groundbox grids", terrainOccludesObjectAndGroundBoxGridsCheckBox.isSelected());
         JCheckBox dialogShowSelectionText = new JCheckBox("Selection text", showSelectionText);
         JCheckBox dialogShowViewportCoordinateLabel =
                 new JCheckBox("Show cell coordinates (3D viewport)", showViewportCoordinateLabel);
@@ -2637,6 +2713,7 @@ public final class JTraxxMainWindow extends JFrame {
         viewPanel.add(dialogShowGroundBoxes);
         viewPanel.add(dialogShowModelGrid);
         viewPanel.add(dialogShowGroundBoxGrid);
+        viewPanel.add(dialogTerrainOccludesObjectAndGroundBoxGrids);
         viewPanel.add(dialogShowSelectionText);
         viewPanel.add(dialogShowViewportCoordinateLabel);
         viewPanel.add(dialogShowWater);
@@ -2767,6 +2844,8 @@ public final class JTraxxMainWindow extends JFrame {
             showGroundBoxesCheckBox.setSelected(dialogShowGroundBoxes.isSelected());
             showModelGridCheckBox.setSelected(dialogShowModelGrid.isSelected());
             showGroundBoxGridCheckBox.setSelected(dialogShowGroundBoxGrid.isSelected());
+            terrainOccludesObjectAndGroundBoxGridsCheckBox.setSelected(
+                    dialogTerrainOccludesObjectAndGroundBoxGrids.isSelected());
             showSelectionText = dialogShowSelectionText.isSelected();
             showViewportCoordinateLabel = dialogShowViewportCoordinateLabel.isSelected();
             viewportPanel.setSelectionOverlayVisible(showViewportCoordinateLabel);
@@ -2967,6 +3046,10 @@ public final class JTraxxMainWindow extends JFrame {
             draggingCourseEndpoint = null;
             selectedCourseEditSegmentIndex = -1;
             viewportPanel.setCourseEditOverlay(null, null, null, null, null, null);
+        }
+        if (currentEditorMode() != ViewportDefinition.EditorMode.GROUND_BOXES) {
+            hoveredGroundBoxIndex = -1;
+            hoveredGroundBoxFaceIndex = -1;
         }
         updateModePanelsVisibility();
         rerender();
@@ -3306,9 +3389,54 @@ public final class JTraxxMainWindow extends JFrame {
         viewportPanel.setCourseEditOverlay(null, null, null, null, null, null);
         viewportPanel.setTerrainEditOverlay(null, null, null, null, null, null, null, null);
         if (currentDocument != null && frameX >= 0 && frameY >= 0
-                && (currentEditorMode() == ViewportDefinition.EditorMode.OBJECTS
-                        || currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES)) {
+                && currentEditorMode() == ViewportDefinition.EditorMode.OBJECTS) {
             ViewportDefinition viewport = createCurrentViewport();
+            TerrainPick pick = pickTerrain(viewport, frameX, frameY);
+            if (pick != null) {
+                lastTerrainPick = pick;
+                setTerrainCellCursor(viewport, pick);
+            } else {
+                viewportPanel.setCellOverlay(null, null, null, null);
+            }
+            return;
+        }
+        if (currentDocument != null && frameX >= 0 && frameY >= 0
+                && currentEditorMode() == ViewportDefinition.EditorMode.GROUND_BOXES) {
+            ViewportDefinition viewport = createCurrentViewport();
+            // Face-level picking takes priority over terrain cursor
+            int bestBoxIdx = -1;
+            int bestFaceIdx = -1;
+            float bestBoxDist = Float.MAX_VALUE;
+            List<TrackGroundBox> boxes = currentDocument.getGroundBoxes();
+            for (int i = 0; i < boxes.size(); i++) {
+                TrackGroundBox gb = boxes.get(i);
+                int faceIdx = GroundBoxPickSupport.screenPickFace(viewport, gb, frameX, frameY);
+                if (faceIdx < 0) {
+                    continue;
+                }
+                int cx = (gb.getX() + gb.getWidth() / 2) * ViewportDefinition.GRID_CELL_SIZE;
+                int cy = (gb.getY() + gb.getHeight() / 2) * ViewportDefinition.GRID_CELL_SIZE;
+                int cz = Math.round((gb.getLower() + gb.getUpper()) / 2.0f * 3.0f);
+                float dx = viewport.cameraWorldX() - cx;
+                float dy = viewport.cameraWorldY() - cy;
+                float dz = viewport.cameraWorldZ() - cz;
+                float dist = dx * dx + dy * dy + dz * dz;
+                if (dist < bestBoxDist) {
+                    bestBoxDist = dist;
+                    bestBoxIdx = i;
+                    bestFaceIdx = faceIdx;
+                }
+            }
+            if (bestBoxIdx >= 0) {
+                hoveredGroundBoxIndex = bestBoxIdx;
+                hoveredGroundBoxFaceIndex = bestFaceIdx;
+                drawGroundBoxFaceHighlight(viewport, boxes.get(bestBoxIdx), bestFaceIdx);
+                viewportPanel.setCellOverlay(null, null, null, null);
+                return;
+            }
+            hoveredGroundBoxIndex = -1;
+            hoveredGroundBoxFaceIndex = -1;
+            viewportPanel.setTerrainEditOverlay(null, null, null, null, null, null, null, null);
             TerrainPick pick = pickTerrain(viewport, frameX, frameY);
             if (pick != null) {
                 lastTerrainPick = pick;
@@ -3466,8 +3594,12 @@ public final class JTraxxMainWindow extends JFrame {
         menu.add(paste);
         menu.addSeparator();
         menu.add(menuItem("Select", event -> selectTextureFromPick()));
-        menu.add(menuItem("Replace", event -> replaceTextureArea()));
-        menu.add(menuItem("Flood Fill", event -> floodFillTextureAt()));
+        JMenuItem replace = menuItem("Replace", event -> replaceTextureArea());
+        replace.setEnabled(currentLoadPolicy != null && currentLoadPolicy.isEditable());
+        menu.add(replace);
+        JMenuItem floodFill = menuItem("Flood Fill", event -> floodFillTextureAt());
+        floodFill.setEnabled(currentLoadPolicy != null && currentLoadPolicy.isEditable());
+        menu.add(floodFill);
         menu.addSeparator();
         menu.add(menuItem("Display Textures Box", event -> showTextureViewer()));
         menu.add(menuItem("Display Patterns Box", event -> showPatternsDialog()));
@@ -3484,10 +3616,14 @@ public final class JTraxxMainWindow extends JFrame {
         paste.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, java.awt.event.InputEvent.CTRL_DOWN_MASK));
         menu.add(paste);
         menu.addSeparator();
-        menu.add(menuItem("Raise/Lower", event -> showRaiseLowerTerrainDialog()));
+        JMenuItem raiseLower = menuItem("Raise/Lower", event -> showRaiseLowerTerrainDialog());
+        raiseLower.setEnabled(currentLoadPolicy != null && currentLoadPolicy.isEditable());
+        menu.add(raiseLower);
         menu.addSeparator();
         menu.add(menuItem("Copy Terrain as Bitmap", event -> copyTerrainAsBitmap()));
-        menu.add(menuItem("Paste Terrain Bitmap", event -> pasteTerrainBitmap()));
+        JMenuItem pasteTerrain = menuItem("Paste Terrain Bitmap", event -> pasteTerrainBitmap());
+        pasteTerrain.setEnabled(currentLoadPolicy != null && currentLoadPolicy.isEditable());
+        menu.add(pasteTerrain);
         menu.show(viewportPanel, panelX, panelY);
     }
 
@@ -3496,23 +3632,24 @@ public final class JTraxxMainWindow extends JFrame {
         boolean hasObject = selected != null
                 && (selected.target() instanceof TrackBox
                 || selected.target() instanceof TrackTruck);
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPopupMenu menu = new JPopupMenu();
         JMenuItem insert = menuItem("Insert", event -> insertBoxAtLastPick());
-        insert.setEnabled(hasTerrainPick);
+        insert.setEnabled(editable && hasTerrainPick);
         menu.add(insert);
         JMenuItem delete = menuItem("Delete", event -> deleteSelectedObject());
-        delete.setEnabled(hasObject);
+        delete.setEnabled(editable && hasObject);
         menu.add(delete);
         menu.addSeparator();
         JMenuItem properties = menuItem("Properties", event -> showSelectedObjectProperties());
-        properties.setEnabled(selected != null);
+        properties.setEnabled(editable && selected != null);
         menu.add(properties);
         menu.addSeparator();
         JMenuItem copy = menuItem("Copy Object", event -> copySelectedObject());
         copy.setEnabled(selected != null && selected.target() instanceof TrackBox);
         menu.add(copy);
         JMenuItem paste = menuItem("Paste Object", event -> pasteObjectAtLastPick());
-        paste.setEnabled(objectClipboard != null && hasTerrainPick);
+        paste.setEnabled(editable && objectClipboard != null && hasTerrainPick);
         menu.add(paste);
         menu.addSeparator();
         menu.add(menuItem("Display Models Box", event -> showModelViewer()));
@@ -3520,32 +3657,33 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void showGroundBoxContextMenu(int panelX, int panelY, boolean hasTerrainPick, boolean hasGroundBox) {
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPopupMenu menu = new JPopupMenu();
         JMenuItem insert = menuItem("Insert", event -> insertGroundBoxAtLastPick());
-        insert.setEnabled(hasTerrainPick);
+        insert.setEnabled(editable && hasTerrainPick);
         menu.add(insert);
         JMenuItem delete = menuItem("Delete", event -> deleteSelectedGroundBox());
-        delete.setEnabled(hasGroundBox);
+        delete.setEnabled(editable && hasGroundBox);
         menu.add(delete);
         menu.addSeparator();
         JMenuItem rotate = menuItem("Rotate 90 deg", event -> rotateSelectedGroundBox());
         rotate.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, 0));
-        rotate.setEnabled(hasGroundBox);
+        rotate.setEnabled(editable && hasGroundBox);
         menu.add(rotate);
         JMenuItem mirror = menuItem("Mirror", event -> mirrorSelectedGroundBox());
         mirror.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_M, 0));
-        mirror.setEnabled(hasGroundBox);
+        mirror.setEnabled(editable && hasGroundBox);
         menu.add(mirror);
         menu.addSeparator();
         JMenuItem cut = menuItem("Cut Box", event -> cutSelectedGroundBox());
-        cut.setEnabled(hasGroundBox);
+        cut.setEnabled(editable && hasGroundBox);
         menu.add(cut);
         JMenuItem copy = menuItem("Copy Box", event -> copySelectedGroundBox());
         copy.setEnabled(hasGroundBox);
         menu.add(copy);
         JMenuItem paste = menuItem("Paste Box", event -> pasteGroundBoxAtLastPick());
         paste.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, java.awt.event.InputEvent.CTRL_DOWN_MASK));
-        paste.setEnabled(groundBoxClipboard != null && hasTerrainPick);
+        paste.setEnabled(editable && groundBoxClipboard != null && hasTerrainPick);
         menu.add(paste);
         menu.addSeparator();
         menu.add(menuItem("Display Textures Box", event -> showTextureViewer()));
@@ -3560,27 +3698,28 @@ public final class JTraxxMainWindow extends JFrame {
             int panelY,
             boolean hasTerrainPick) {
         CourseSegmentPick segmentPick = pickCourseSegment(viewport, frameX, frameY);
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPopupMenu menu = new JPopupMenu();
         JMenuItem insert = menuItem("Insert Segment", event -> insertCourseSegmentAtLastPick());
-        insert.setEnabled(hasTerrainPick);
+        insert.setEnabled(editable && hasTerrainPick);
         menu.add(insert);
         JMenuItem delete = menuItem("Delete Segment", event -> deleteCourseSegment(segmentPick));
-        delete.setEnabled(segmentPick != null);
+        delete.setEnabled(editable && segmentPick != null);
         menu.add(delete);
         JMenuItem reverse = menuItem("Reverse", event -> reverseCourseSegment(segmentPick));
-        reverse.setEnabled(segmentPick != null);
+        reverse.setEnabled(editable && segmentPick != null);
         menu.add(reverse);
         JMenuItem speedLimit = menuItem("Speed Limit", event -> editCourseSegmentSpeedLimit(segmentPick));
-        speedLimit.setEnabled(segmentPick != null);
+        speedLimit.setEnabled(editable && segmentPick != null);
         menu.add(speedLimit);
         menu.addSeparator();
         JMenuItem generate = menuItem("Generate from Main", event -> generateSelectedCourseFromMain());
-        generate.setEnabled(currentDocument != null && selectedCourseIndex > 0
+        generate.setEnabled(editable && currentDocument != null && selectedCourseIndex > 0
                 && !currentDocument.getPrimaryCourse().getSegments().isEmpty());
         menu.add(generate);
         JMenuItem deleteAll = menuItem("Delete All Segments", event -> deleteAllSegmentsFromSelectedCourse());
         TrackCourse selectedCourse = courseForReading(selectedCourseIndex);
-        deleteAll.setEnabled(selectedCourse != null && !selectedCourse.getSegments().isEmpty());
+        deleteAll.setEnabled(editable && selectedCourse != null && !selectedCourse.getSegments().isEmpty());
         menu.add(deleteAll);
         menu.show(viewportPanel, panelX, panelY);
     }
@@ -3982,6 +4121,39 @@ public final class JTraxxMainWindow extends JFrame {
         }
     }
 
+    private void drawGroundBoxFaceHighlight(ViewportDefinition viewport, TrackGroundBox groundBox, int faceIndex) {
+        int g = ViewportDefinition.GRID_CELL_SIZE;
+        int minX = groundBox.getX() * g;
+        int minY = groundBox.getY() * g;
+        int maxX = minX + groundBox.getWidth() * g;
+        int maxY = minY + groundBox.getHeight() * g;
+        int lower = Math.round(groundBox.getLower() * 3.0f);
+        int upper = Math.round(groundBox.getUpper() * 3.0f);
+        // Prism corners: 0-3 at lower Z, 4-7 at upper Z (matches GroundBoxPickSupport layout)
+        int[][] corners = {
+            {minX, minY, lower}, {maxX, minY, lower}, {maxX, maxY, lower}, {minX, maxY, lower},
+            {minX, minY, upper}, {maxX, minY, upper}, {maxX, maxY, upper}, {minX, maxY, upper}
+        };
+        int[] verts = GROUND_BOX_FACE_VERTS[faceIndex];
+        int[][] screenPts = new int[4][];
+        for (int i = 0; i < 4; i++) {
+            int[] w = corners[verts[i]];
+            screenPts[i] = viewport.projectionMode() == ViewportDefinition.ProjectionMode.TOP_DOWN
+                    ? projectTopDown(viewport, w[0], w[1])
+                    : projectPerspective(viewport, w[0], w[1], w[2]);
+            if (screenPts[i] == null) {
+                viewportPanel.setTerrainEditOverlay(null, null, null, null, null, null, null, null);
+                return;
+            }
+        }
+        // 4 segments forming the face quad outline: 0→1, 1→2, 2→3, 3→0
+        int[] x1 = {screenPts[0][0], screenPts[1][0], screenPts[2][0], screenPts[3][0]};
+        int[] y1 = {screenPts[0][1], screenPts[1][1], screenPts[2][1], screenPts[3][1]};
+        int[] x2 = {screenPts[1][0], screenPts[2][0], screenPts[3][0], screenPts[0][0]};
+        int[] y2 = {screenPts[1][1], screenPts[2][1], screenPts[3][1], screenPts[0][1]};
+        viewportPanel.setTerrainEditOverlay(x1, y1, x2, y2, new int[0], new int[0], new String[0], new Color[0]);
+    }
+
     private int terrainHeight(int gridX, int gridY) {
         int g = activeTerrainGridCells();
         int gMax = g - 1;
@@ -4101,6 +4273,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void showRaiseLowerTerrainDialog() {
+        if (!ensureTrackEditable("This track is view-only. Terrain editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null) {
             return;
         }
@@ -4175,6 +4350,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void pasteTerrainBitmap() {
+        if (!ensureTrackEditable("This track is view-only. Terrain editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null) {
             return;
         }
@@ -4218,6 +4396,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void floodFillTextureAt() {
+        if (!ensureTrackEditable("This track is view-only. Texture painting is disabled.")) {
+            return;
+        }
         int textureIndex = selectedPaintTextureIndex();
         if (lastTerrainPick == null || textureIndex < 0) {
             showPlaceholder("Select a paint texture first.");
@@ -4249,6 +4430,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void replaceTextureArea() {
+        if (!ensureTrackEditable("This track is view-only. Texture painting is disabled.")) {
+            return;
+        }
         int textureIndex = selectedPaintTextureIndex();
         if (lastTerrainPick == null || textureIndex < 0) {
             showPlaceholder("Select a paint texture first.");
@@ -4494,6 +4678,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void applyTerrainToolAtPick(TerrainPick pick) {
+        if (!ensureTrackEditable("This track is view-only. Terrain editing is disabled.")) {
+            return;
+        }
         terrainEditService.applyBrushToTerrain(
                 currentDocument.getTerrain(),
                 activeTerrainGridCells(),
@@ -4508,6 +4695,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void applySinglePointTerrainEdit(int direction) {
+        if (!ensureTrackEditable("This track is view-only. Terrain editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null || currentTerrainTool() != TerrainBrushTool.SINGLE) {
             return;
         }
@@ -4584,6 +4774,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void insertCourseSegmentAtLastPick() {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         if (lastTerrainPick == null) {
             showPlaceholder("Right-click a terrain cell to insert a course segment.");
             return;
@@ -4592,6 +4785,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void deleteCourseSegment(CourseSegmentPick pick) {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         if (pick == null) {
             return;
         }
@@ -4613,6 +4809,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void reverseCourseSegment(CourseSegmentPick pick) {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         if (pick == null) {
             return;
         }
@@ -4628,6 +4827,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void editCourseSegmentSpeedLimit(CourseSegmentPick pick) {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         TrackCourseSegment segment = segmentFromPick(pick);
         if (segment == null) {
             return;
@@ -4648,6 +4850,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void deleteAllSegmentsFromSelectedCourse() {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         TrackCourse course = activeCourseForEditing();
         int removed = course.getSegments().size();
         if (removed == 0) {
@@ -4664,6 +4869,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void generateSelectedCourseFromMain() {
+        if (!ensureTrackEditable("This track is view-only. Course editing is disabled.")) {
+            return;
+        }
         if (currentDocument == null || selectedCourseIndex <= 0) {
             return;
         }
@@ -4807,7 +5015,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void rerender() {
         if (currentDocument == null) {
-            viewportPanel.setEmptyMessage("Open a POD or TXX file to begin.");
+            viewportPanel.setEmptyMessage("Open a POD, TXX, or SIT file to begin.");
             miniMapPanel.setEmptyMessage("Map");
             viewportPanel.setSelectionOverlay(null, null, null);
             miniMapPanel.setDirectionOverlay(null, null, null, null);
@@ -4906,6 +5114,7 @@ public final class JTraxxMainWindow extends JFrame {
                     showGroundBoxesCheckBox.isSelected(),
                     showModelGridCheckBox.isSelected(),
                     showGroundBoxGridCheckBox.isSelected(),
+                    terrainOccludesObjectAndGroundBoxGridsCheckBox.isSelected(),
                     showSelectionText,
                     showWaterCheckBox.isSelected(),
                     waterRenderStyle,
@@ -4938,6 +5147,7 @@ public final class JTraxxMainWindow extends JFrame {
                 showGroundBoxesCheckBox.isSelected(),
                 showModelGridCheckBox.isSelected(),
                 showGroundBoxGridCheckBox.isSelected(),
+                terrainOccludesObjectAndGroundBoxGridsCheckBox.isSelected(),
                 showSelectionText,
                 showWaterCheckBox.isSelected(),
                 waterRenderStyle,
@@ -5071,17 +5281,11 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     /**
-     * Default CLR quarter-turn fudge for flight POD maps (was previously user-cyclable). TV/Fury³ use +3/4;
-     * Hellbender and others use 0.
+     * Default CLR quarter-turn fudge for flight POD maps. TV/Fury³ CLR is transposed (row=X, col=Z) relative to
+     * JTraxx's (row=Z, col=X) assumption; the transposition is corrected in SoftwareTerrainSampler, so no rotation
+     * fudge is needed. Hellbender and others use 0.
      */
     private int defaultFlightTerrainTextureRotationQuarterTurns() {
-        if (currentDocument == null) {
-            return 0;
-        }
-        TrackDocument.TrackOrigin o = currentDocument.getTrackOrigin();
-        if (o == TrackDocument.TrackOrigin.TERMINAL_VELOCITY) {
-            return 3;
-        }
         return 0;
     }
 
@@ -5097,6 +5301,9 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void applyLoadedTrack(Path path, TrackLoadResult result, int trackIndex) {
         currentDocument = result.document();
+        currentLoadPolicy = result.loadPolicy() != null
+                ? result.loadPolicy()
+                : TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.TXX);
         commandHistory.clear();
         if (pendingConvertToMtm2) {
             pendingConvertToMtm2 = false;
@@ -5112,6 +5319,7 @@ public final class JTraxxMainWindow extends JFrame {
         rebuildCoursePanel();
         rebuildSceneBrowser();
         recordRecentTrackPath(path);
+        updateEditingUiState();
     }
 
     private void beginLoadingProgress(String message, int percent) {
@@ -5355,6 +5563,7 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private JPanel buildBoxPropertiesPanel(SceneItem selected, TrackBox box) {
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
         JTextField modelNameField = new JTextField(Objects.toString(box.getModelName(), ""));
@@ -5385,6 +5594,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(form, BorderLayout.CENTER);
 
         JButton apply = new JButton("Apply");
+        apply.setEnabled(editable);
         apply.addActionListener(event -> {
             box.setModelName(blankToNull(modelNameField.getText()));
             box.setPosition(new int[] {
@@ -5402,11 +5612,23 @@ public final class JTraxxMainWindow extends JFrame {
             applyObjectChanges(selected.key(), "Updated box properties");
             refocusViewportLater();
         });
+        modelNameField.setEditable(editable);
+        xSpinner.setEnabled(editable);
+        ySpinner.setEnabled(editable);
+        zSpinner.setEnabled(editable);
+        lengthSpinner.setEnabled(editable);
+        widthSpinner.setEnabled(editable);
+        heightSpinner.setEnabled(editable);
+        typeCombo.setEnabled(editable);
+        thetaSpinner.setEnabled(editable);
+        phiSpinner.setEnabled(editable);
+        psiSpinner.setEnabled(editable);
         panel.add(apply, BorderLayout.SOUTH);
         return panel;
     }
 
     private JPanel buildTruckPropertiesPanel(SceneItem selected, TrackTruck truck) {
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
         JTextField nameField = new JTextField(Objects.toString(truck.getName(), ""));
@@ -5429,6 +5651,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(form, BorderLayout.CENTER);
 
         JButton apply = new JButton("Apply");
+        apply.setEnabled(editable);
         apply.addActionListener(event -> {
             truck.setName(blankToNull(nameField.getText()));
             truck.setPosition(new int[] {
@@ -5443,11 +5666,20 @@ public final class JTraxxMainWindow extends JFrame {
             applyObjectChanges(selected.key(), "Updated truck properties");
             refocusViewportLater();
         });
+        nameField.setEditable(editable);
+        xSpinner.setEnabled(editable);
+        ySpinner.setEnabled(editable);
+        zSpinner.setEnabled(editable);
+        courseSpinner.setEnabled(editable);
+        thetaSpinner.setEnabled(editable);
+        phiSpinner.setEnabled(editable);
+        psiSpinner.setEnabled(editable);
         panel.add(apply, BorderLayout.SOUTH);
         return panel;
     }
 
     private JPanel buildGroundBoxPropertiesPanel(SceneItem selected, TrackGroundBox groundBox) {
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
         JSpinner xSpinner = integerSpinner(groundBox.getX(), 0, activeTrackWorldExtent(), 16);
@@ -5484,6 +5716,7 @@ public final class JTraxxMainWindow extends JFrame {
 
         JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 6));
         JButton paint = new JButton("Paint");
+        paint.setEnabled(editable);
         paint.addActionListener(event -> {
             int mode = paintAll.isSelected() ? 3
                     : paintTopBottom.isSelected() ? 2
@@ -5500,6 +5733,7 @@ public final class JTraxxMainWindow extends JFrame {
         });
         buttons.add(textures);
         JButton apply = new JButton("Apply");
+        apply.setEnabled(editable);
         apply.addActionListener(event -> {
             int x = ((Number) xSpinner.getValue()).intValue();
             int y = ((Number) ySpinner.getValue()).intValue();
@@ -5518,6 +5752,16 @@ public final class JTraxxMainWindow extends JFrame {
             refocusViewportLater();
         });
         buttons.add(apply);
+        xSpinner.setEnabled(editable);
+        ySpinner.setEnabled(editable);
+        widthSpinner.setEnabled(editable);
+        heightSpinner.setEnabled(editable);
+        lowerSpinner.setEnabled(editable);
+        upperSpinner.setEnabled(editable);
+        paintFace.setEnabled(editable);
+        paintSides.setEnabled(editable);
+        paintTopBottom.setEnabled(editable);
+        paintAll.setEnabled(editable);
         installViewportRefocus(paintFace);
         installViewportRefocus(paintSides);
         installViewportRefocus(paintTopBottom);
@@ -5528,13 +5772,14 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void updateGroundBoxToolPanelFromSelection() {
         TrackGroundBox groundBox = selectedGroundBox();
+        boolean editable = currentLoadPolicy != null && currentLoadPolicy.isEditable();
         syncingGroundBoxPanel = true;
-        groundBoxPaintFaceRadio.setEnabled(true);
-        groundBoxPaintSidesRadio.setEnabled(true);
-        groundBoxPaintTopBottomRadio.setEnabled(true);
-        groundBoxPaintAllRadio.setEnabled(true);
-        groundBoxTopSpinner.setEnabled(true);
-        groundBoxBottomSpinner.setEnabled(true);
+        groundBoxPaintFaceRadio.setEnabled(editable);
+        groundBoxPaintSidesRadio.setEnabled(editable);
+        groundBoxPaintTopBottomRadio.setEnabled(editable);
+        groundBoxPaintAllRadio.setEnabled(editable);
+        groundBoxTopSpinner.setEnabled(editable);
+        groundBoxBottomSpinner.setEnabled(editable);
         if (groundBox != null) {
             groundBoxTopSpinner.setValue(groundBox.getUpper());
             groundBoxBottomSpinner.setValue(groundBox.getLower());
@@ -5546,6 +5791,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void applyGroundBoxTopBottomFromPanel() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         if (syncingGroundBoxPanel) {
             return;
         }
@@ -5562,6 +5810,9 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void paintSelectedGroundBoxFromToolPanel() {
+        if (!ensureTrackEditable("This track is view-only. Ground box editing is disabled.")) {
+            return;
+        }
         if (syncingGroundBoxPanel) {
             return;
         }
@@ -5759,6 +6010,7 @@ public final class JTraxxMainWindow extends JFrame {
         showGroundBoxesCheckBox.setSelected(preferences.showGroundBoxes());
         showModelGridCheckBox.setSelected(preferences.showModelGrid());
         showGroundBoxGridCheckBox.setSelected(preferences.showGroundBoxGrid());
+        terrainOccludesObjectAndGroundBoxGridsCheckBox.setSelected(preferences.terrainOccludesObjectAndGroundBoxGrids());
         updateObjectSubcontrols();
         showSelectionText = preferences.showSelectionText();
         showViewportCoordinateLabel = preferences.showViewportCoordinateLabel();
@@ -5821,7 +6073,7 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void performAutosave() {
-        if (currentDocument == null || currentSource == null) {
+        if (currentDocument == null || currentSource == null || !currentLoadPolicy.canSaveTxx()) {
             return;
         }
         try {
@@ -5845,6 +6097,93 @@ public final class JTraxxMainWindow extends JFrame {
 
     private static JSpinner doubleSpinner(double value, double min, double max, double step) {
         return new JSpinner(new SpinnerNumberModel(value, min, max, step));
+    }
+
+    private boolean ensureTrackEditable(String message) {
+        if (currentLoadPolicy != null && currentLoadPolicy.isEditable()) {
+            return true;
+        }
+        showPlaceholder(message);
+        return false;
+    }
+
+    private void updateEditingUiState() {
+        boolean editable = currentDocument != null && currentLoadPolicy != null && currentLoadPolicy.isEditable();
+        boolean hasTrack = currentDocument != null;
+        setButtonEnabledByText("Save", editable && currentLoadPolicy.canSaveTxx());
+        setButtonEnabledByText("Components", hasTrack);
+        setButtonEnabledByText("Write POD", editable && currentLoadPolicy.canWritePod());
+        setMenuItemEnabledByText("Save TXX As...", editable && currentLoadPolicy.canSaveTxx());
+        setMenuItemEnabledByText("Track Components...", hasTrack);
+        setMenuItemEnabledByText("Write POD File...", editable && currentLoadPolicy.canWritePod());
+        setMenuItemEnabledByText("Weather Mask...", hasTrack);
+        setMenuItemEnabledByText("Random Terrain...", editable);
+        setMenuItemEnabledByText("Palette...", hasTrack);
+        setMenuItemEnabledByText("Texture Transitions...", hasTrack);
+        setMenuItemEnabledByText("Paste Terrain Bitmap", editable);
+        if (terrainSection != null) {
+            setChildrenEnabled(terrainSection, editable);
+        }
+        if (groundBoxSection != null) {
+            setChildrenEnabled(groundBoxSection, editable);
+        }
+        if (paintSection != null) {
+            setChildrenEnabled(paintSection, editable);
+        }
+        applyAutosaveTimer();
+    }
+
+    private void setButtonEnabledByText(String text, boolean enabled) {
+        setButtonEnabledByText(this, text, enabled);
+    }
+
+    private void setButtonEnabledByText(Component component, String text, boolean enabled) {
+        if (component instanceof JButton button && text.equals(button.getText())) {
+            button.setEnabled(enabled);
+        }
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                setButtonEnabledByText(child, text, enabled);
+            }
+        }
+    }
+
+    private void setMenuItemEnabledByText(String text, boolean enabled) {
+        JMenuBar menuBar = getJMenuBar();
+        if (menuBar == null) {
+            return;
+        }
+        for (int i = 0; i < menuBar.getMenuCount(); i++) {
+            JMenu menu = menuBar.getMenu(i);
+            if (menu != null) {
+                setMenuItemEnabledByText(menu, text, enabled);
+            }
+        }
+    }
+
+    private void setMenuItemEnabledByText(JMenu menu, String text, boolean enabled) {
+        for (Component component : menu.getMenuComponents()) {
+            if (component instanceof JMenuItem item && text.equals(item.getText())) {
+                item.setEnabled(enabled);
+            }
+            if (component instanceof JMenu subMenu) {
+                setMenuItemEnabledByText(subMenu, text, enabled);
+            }
+        }
+    }
+
+    private void setChildrenEnabled(Component component, boolean enabled) {
+        if (component == null) {
+            return;
+        }
+        if (!(component instanceof JLabel)) {
+            component.setEnabled(enabled);
+        }
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                setChildrenEnabled(child, enabled);
+            }
+        }
     }
 
     private static JButton colorPickerButton(JDialog owner, String title, Color[] holder) {
@@ -6137,7 +6476,3 @@ public final class JTraxxMainWindow extends JFrame {
         }
     }
 }
-
-
-
-

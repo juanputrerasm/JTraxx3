@@ -179,14 +179,13 @@ public final class SoftwareMapRenderer implements MapRenderer {
 
         overlayRenderer.renderCoursesPerspective(document, viewport, pixels, width, height, camera);
         if (viewport.showObjects()) {
-            modelRenderer.drawBoxesPerspective(document, viewport, pixels, width, height, camera);
+            modelRenderer.drawBoxesPerspective(document, viewport, pixels, depthBuffer, width, height, camera);
             overlayRenderer.drawTrucksPerspective(document.getTrucks(), pixels, width, height, camera);
         }
         if (viewport.showGroundBoxes()) {
-            groundBoxRenderer.drawPerspective(document.getGroundBoxes(), viewport, pixels, width, height, camera);
+            groundBoxRenderer.drawPerspective(document.getGroundBoxes(), viewport, pixels, depthBuffer, width, height, camera);
         }
     }
 
 }
-
 

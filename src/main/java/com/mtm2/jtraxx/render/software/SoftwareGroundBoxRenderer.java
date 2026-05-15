@@ -14,6 +14,7 @@ final class SoftwareGroundBoxRenderer {
     private static final int BUILDING_FILL = 0xFF54506A;
     private static final int BUILDING_WIREFRAME = 0xFFB8A2FF;
     private static final int VIEW_CULL_MARGIN = 48;
+    private static final float GRID_LINE_DEPTH_EPSILON = 20.0f;
     private static final int[][] GROUND_BOX_SIDE_TRIANGLES = {
         {4, 5, 0}, {6, 7, 2}, {5, 6, 1}, {7, 4, 3},
         {5, 1, 0}, {7, 3, 2}, {6, 2, 1}, {4, 0, 3}
@@ -60,6 +61,7 @@ final class SoftwareGroundBoxRenderer {
             List<TrackGroundBox> groundBoxes,
             ViewportDefinition viewport,
             int[] pixels,
+            float[] depthBuffer,
             int width,
             int height,
             PerspectiveCamera camera) {
@@ -71,7 +73,15 @@ final class SoftwareGroundBoxRenderer {
             if (!worldBoundsIntersectScreen(camera, vertices, width, height)) {
                 continue;
             }
-            drawPrismWireframe(vertices, pixels, width, height, camera, BUILDING_WIREFRAME);
+            drawPrismWireframe(
+                    vertices,
+                    pixels,
+                    depthBuffer,
+                    viewport.terrainOccludesObjectAndGroundBoxGrids(),
+                    width,
+                    height,
+                    camera,
+                    BUILDING_WIREFRAME);
         }
     }
 
@@ -331,6 +341,8 @@ final class SoftwareGroundBoxRenderer {
     private void drawPrismWireframe(
             Vec3[] corners,
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
@@ -341,7 +353,8 @@ final class SoftwareGroundBoxRenderer {
             {0, 4}, {1, 5}, {2, 6}, {3, 7}
         };
         for (int[] edge : edges) {
-            drawWorldLine(pixels, width, height, camera, corners[edge[0]], corners[edge[1]], color);
+            drawWorldLine(
+                    pixels, depthBuffer, terrainOcclusionEnabled, width, height, camera, corners[edge[0]], corners[edge[1]], color);
         }
     }
 
@@ -380,6 +393,8 @@ final class SoftwareGroundBoxRenderer {
 
     private void drawWorldLine(
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
@@ -390,9 +405,26 @@ final class SoftwareGroundBoxRenderer {
         if (clipped == null) {
             return;
         }
+        CameraSpacePoint cameraA = camera.toCameraSpace(clipped.worldA());
+        CameraSpacePoint cameraB = camera.toCameraSpace(clipped.worldB());
         ProjectedVertex a = camera.project(clipped.worldA());
         ProjectedVertex b = camera.project(clipped.worldB());
         if (a == null || b == null) {
+            return;
+        }
+        if (terrainOcclusionEnabled && depthBuffer != null) {
+            drawLineDepthTested(
+                    pixels,
+                    depthBuffer,
+                    width,
+                    height,
+                    Math.round(a.screenX()),
+                    Math.round(a.screenY()),
+                    Math.round(b.screenX()),
+                    Math.round(b.screenY()),
+                    cameraA.cameraZ(),
+                    cameraB.cameraZ(),
+                    color);
             return;
         }
         rasterizer.drawLine(
@@ -404,6 +436,74 @@ final class SoftwareGroundBoxRenderer {
                 Math.round(b.screenX()),
                 Math.round(b.screenY()),
                 color);
+    }
+
+    private void drawLineDepthTested(
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            int x0,
+            int y0,
+            int x1,
+            int y1,
+            float z0,
+            float z1,
+            int color) {
+        float invZ0 = 1.0f / z0;
+        float invZ1 = 1.0f / z1;
+        int adx = Math.abs(x1 - x0);
+        int ady = Math.abs(y1 - y0);
+        int denom = Math.max(1, Math.max(adx, ady));
+        int sx = x0 < x1 ? 1 : -1;
+        int sy = y0 < y1 ? 1 : -1;
+        int dx = adx;
+        int dy = -ady;
+        int error = dx + dy;
+        int step = 0;
+
+        while (true) {
+            float t = step / (float) denom;
+            float invZ = invZ0 + t * (invZ1 - invZ0);
+            float zLine = 1.0f / invZ;
+            plotGridLinePixel(pixels, depthBuffer, width, height, x0, y0, zLine, color);
+            if (x0 == x1 && y0 == y1) {
+                break;
+            }
+            int e2 = 2 * error;
+            if (e2 >= dy) {
+                error += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                error += dx;
+                y0 += sy;
+            }
+            step++;
+        }
+    }
+
+    private void plotGridLinePixel(
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            int x,
+            int y,
+            float zLine,
+            int color) {
+        if (x < 0 || x >= width || y < 0 || y >= height) {
+            return;
+        }
+        int idx = y * width + x;
+        float bufZ = depthBuffer[idx];
+        if (bufZ == Float.POSITIVE_INFINITY) {
+            return;
+        }
+        if (zLine > bufZ + GRID_LINE_DEPTH_EPSILON) {
+            return;
+        }
+        rasterizer.setPixel(pixels, width, height, x, y, color);
     }
 
     private ClippedLine clipWorldLine(PerspectiveCamera camera, Vec3 worldA, Vec3 worldB) {

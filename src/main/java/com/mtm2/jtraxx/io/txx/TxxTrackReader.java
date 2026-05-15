@@ -2,6 +2,7 @@ package com.mtm2.jtraxx.io.txx;
 
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.app.LoadProgressListener;
+import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.TrackLoadResult;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.AnimatedTexture;
@@ -225,7 +226,10 @@ public final class TxxTrackReader {
         progress("Loading external ART and MODELS", 86);
         List<String> warnings = hydrateExternalAssets(document, assetRoot);
         progress("TXX track loaded", 95);
-        return new TrackLoadResult(document, warnings);
+        return new TrackLoadResult(
+                document,
+                warnings,
+                TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.TXX));
     }
 
     private byte[] readOptionalBlob(LegacyBinaryReader reader) throws IOException {

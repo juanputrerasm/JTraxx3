@@ -20,7 +20,7 @@ import javax.swing.JPanel;
  */
 public final class RenderViewportPanel extends JPanel {
     private BufferedImage image;
-    private String emptyMessage = "Open a POD or TXX file to begin.";
+    private String emptyMessage = "Open a POD, TXX, or SIT file to begin.";
     private SelectionOverlay selectionOverlay;
     private DirectionOverlay directionOverlay;
     private CellOverlay cellOverlay;

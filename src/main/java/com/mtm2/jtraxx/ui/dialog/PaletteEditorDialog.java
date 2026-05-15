@@ -35,6 +35,7 @@ public final class PaletteEditorDialog extends JDialog {
 
     private final TrackPalette palette;
     private final Runnable invalidate;
+    private final boolean editable;
     private final byte[] working = new byte[768];
 
     private int selectedIndex;
@@ -46,9 +47,14 @@ public final class PaletteEditorDialog extends JDialog {
     private boolean updating;
 
     public PaletteEditorDialog(Frame owner, TrackPalette palette, Runnable invalidate) {
+        this(owner, palette, invalidate, true);
+    }
+
+    public PaletteEditorDialog(Frame owner, TrackPalette palette, Runnable invalidate, boolean editable) {
         super(owner, "Palette Editor", true);
         this.palette = palette;
         this.invalidate = invalidate != null ? invalidate : () -> { };
+        this.editable = editable;
         byte[] src = palette.getActData();
         if (src != null && src.length >= 768) {
             System.arraycopy(src, 0, working, 0, 768);
@@ -148,6 +154,15 @@ public final class PaletteEditorDialog extends JDialog {
         loadAct.addActionListener(e -> loadActFile());
         JButton saveAct = new JButton("Save .ACT...");
         saveAct.addActionListener(e -> saveActFile());
+        redSlider.setEnabled(editable);
+        greenSlider.setEnabled(editable);
+        blueSlider.setEnabled(editable);
+        redSpinner.setEnabled(editable);
+        greenSpinner.setEnabled(editable);
+        blueSpinner.setEnabled(editable);
+        pickColor.setEnabled(editable);
+        loadAct.setEnabled(editable);
+        saveAct.setEnabled(editable);
 
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
@@ -269,6 +284,8 @@ public final class PaletteEditorDialog extends JDialog {
         ok.addActionListener(e -> { applyToPalette(); dispose(); });
         apply.addActionListener(e -> applyToPalette());
         cancel.addActionListener(e -> dispose());
+        ok.setEnabled(editable);
+        apply.setEnabled(editable);
         panel.add(ok);
         panel.add(apply);
         panel.add(cancel);

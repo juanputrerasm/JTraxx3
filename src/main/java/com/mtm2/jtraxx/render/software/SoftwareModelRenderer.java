@@ -24,7 +24,7 @@ final class SoftwareModelRenderer {
     // TV/F3 and HB meshes both use MRGL_MAGNIFY format; MRGL_MAGNIFY-expanded vertices need a much larger divisor.
     // TODO: Verify exact scale against in-game TV/F3 renders; currently 2× reduced from initial 4096 baseline.
     private static final float FLIGHT_MODEL_VERTEX_GEOMETRY_DIVISOR = 4096.0f;
-    private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 8192.0f;
+    private static final float TV_F3_MODEL_VERTEX_GEOMETRY_DIVISOR = 10922.667f;
     private static final float LEGACY_MODEL_VERTEX_GEOMETRY_DIVISOR = 64.0f;
     private static final int MODEL_FILL = 0xFF444444;
     private static final int MODEL_WIREFRAME = 0xFFF5E287;
@@ -67,6 +67,7 @@ final class SoftwareModelRenderer {
     private static final int MISSING_BIN_FILL = 0xFFAA00CC;
     private static final int MISSING_BIN_WIREFRAME = 0xFFFF88FF;
     private static final int VIEW_CULL_MARGIN = 48;
+    private static final float GRID_LINE_DEPTH_EPSILON = 20.0f;
     private static final int[][] PRISM_FACES = {
         {0, 1, 2, 3},
         {4, 5, 6, 7},
@@ -121,7 +122,8 @@ final class SoftwareModelRenderer {
                     width,
                     height,
                     camera,
-                    palette);
+                    palette,
+                    true);
         }
     }
 
@@ -187,6 +189,7 @@ final class SoftwareModelRenderer {
             TrackDocument document,
             ViewportDefinition viewport,
             int[] pixels,
+            float[] depthBuffer,
             int width,
             int height,
             PerspectiveCamera camera) {
@@ -217,6 +220,8 @@ final class SoftwareModelRenderer {
                         model,
                         box,
                         pixels,
+                        depthBuffer,
+                        viewport.terrainOccludesObjectAndGroundBoxGrids(),
                         width,
                         height,
                         camera,
@@ -233,9 +238,11 @@ final class SoftwareModelRenderer {
                                         : wireColor));
                 Vec3[] hull = buildBoxPrism(box);
                 if (ramp) {
-                    drawRampWireframe(hull, pixels, width, height, camera, defaultColor);
+                    drawRampWireframe(
+                            hull, pixels, depthBuffer, viewport.terrainOccludesObjectAndGroundBoxGrids(), width, height, camera, defaultColor);
                 } else {
-                    drawPrismWireframe(hull, pixels, width, height, camera, defaultColor);
+                    drawPrismWireframe(
+                            hull, pixels, depthBuffer, viewport.terrainOccludesObjectAndGroundBoxGrids(), width, height, camera, defaultColor);
                 }
                 if (selected && isDefaultBox(model, box) && viewport.showSelectionText()) {
                     drawWorldText(
@@ -296,7 +303,8 @@ final class SoftwareModelRenderer {
                     width,
                     height,
                     camera,
-                    palette);
+                    palette,
+                    false);
         }
     }
 
@@ -311,7 +319,8 @@ final class SoftwareModelRenderer {
             int width,
             int height,
             PerspectiveCamera camera,
-            int[] palette) {
+            int[] palette,
+            boolean unlit) {
         int[] indices = polygon.vertexIndices();
         if (indices.length < 3) {
             return;
@@ -336,8 +345,9 @@ final class SoftwareModelRenderer {
             baseColor = modelTextureColors.getOrDefault(normalizeName(polygon.textureName()), MODEL_FILL);
             texture = modelTexturesByName.get(normalizeName(polygon.textureName()));
         }
-        int shaded = shadeFace(baseColor, world[0], world[1], world[2]);
+        int shaded = unlit ? baseColor : shadeFace(baseColor, world[0], world[1], world[2]);
         TextureCoordinate[] uv = polygonTextureCoordinates(polygon, texture, trackOrigin);
+        float brightness = unlit ? 1.0f : faceBrightness(world[0], world[1], world[2]);
         for (int i = 1; i < world.length - 1; i++) {
             if (texture != null && texture.getData() != null && uv != null && uv.length == world.length) {
                 fillWorldTexturedTriangle(
@@ -354,7 +364,7 @@ final class SoftwareModelRenderer {
                         uv[i + 1],
                         texture,
                         palette,
-                        faceBrightness(world[0], world[1], world[2]),
+                        brightness,
                         false);
             } else {
                 fillWorldTriangle(pixels, depthBuffer, width, height, camera, world[0], world[i], world[i + 1], shaded);
@@ -367,13 +377,15 @@ final class SoftwareModelRenderer {
             TrackModel model,
             TrackBox box,
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
             int color,
             float modelGeometryDivisor) {
         if (!hasModelGeometry(model)) {
-            drawPrismWireframe(buildBoxPrism(box), pixels, width, height, camera, color);
+            drawPrismWireframe(buildBoxPrism(box), pixels, depthBuffer, terrainOcclusionEnabled, width, height, camera, color);
             return;
         }
 
@@ -393,7 +405,16 @@ final class SoftwareModelRenderer {
                 int a = indices[i];
                 int b = indices[(i + 1) % indices.length];
                 if (a >= 0 && a < transformed.length && b >= 0 && b < transformed.length) {
-                    drawWorldLine(pixels, width, height, camera, transformed[a], transformed[b], color);
+                    drawWorldLine(
+                            pixels,
+                            depthBuffer,
+                            terrainOcclusionEnabled,
+                            width,
+                            height,
+                            camera,
+                            transformed[a],
+                            transformed[b],
+                            color);
                 }
             }
         }
@@ -565,12 +586,15 @@ final class SoftwareModelRenderer {
     private void drawRampWireframe(
             Vec3[] corners,
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
             int color) {
         for (int[] edge : RAMP_EDGES) {
-            drawWorldLine(pixels, width, height, camera, corners[edge[0]], corners[edge[1]], color);
+            drawWorldLine(
+                    pixels, depthBuffer, terrainOcclusionEnabled, width, height, camera, corners[edge[0]], corners[edge[1]], color);
         }
     }
 
@@ -622,6 +646,8 @@ final class SoftwareModelRenderer {
     private void drawPrismWireframe(
             Vec3[] corners,
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
@@ -632,7 +658,8 @@ final class SoftwareModelRenderer {
             {0, 4}, {1, 5}, {2, 6}, {3, 7}
         };
         for (int[] edge : edges) {
-            drawWorldLine(pixels, width, height, camera, corners[edge[0]], corners[edge[1]], color);
+            drawWorldLine(
+                    pixels, depthBuffer, terrainOcclusionEnabled, width, height, camera, corners[edge[0]], corners[edge[1]], color);
         }
     }
 
@@ -785,6 +812,8 @@ final class SoftwareModelRenderer {
 
     private void drawWorldLine(
             int[] pixels,
+            float[] depthBuffer,
+            boolean terrainOcclusionEnabled,
             int width,
             int height,
             PerspectiveCamera camera,
@@ -795,9 +824,26 @@ final class SoftwareModelRenderer {
         if (clipped == null) {
             return;
         }
+        CameraSpacePoint cameraA = camera.toCameraSpace(clipped.worldA());
+        CameraSpacePoint cameraB = camera.toCameraSpace(clipped.worldB());
         ProjectedVertex a = camera.project(clipped.worldA());
         ProjectedVertex b = camera.project(clipped.worldB());
         if (a == null || b == null) {
+            return;
+        }
+        if (terrainOcclusionEnabled && depthBuffer != null) {
+            drawLineDepthTested(
+                    pixels,
+                    depthBuffer,
+                    width,
+                    height,
+                    Math.round(a.screenX()),
+                    Math.round(a.screenY()),
+                    Math.round(b.screenX()),
+                    Math.round(b.screenY()),
+                    cameraA.cameraZ(),
+                    cameraB.cameraZ(),
+                    color);
             return;
         }
         rasterizer.drawLine(
@@ -809,6 +855,74 @@ final class SoftwareModelRenderer {
                 Math.round(b.screenX()),
                 Math.round(b.screenY()),
                 color);
+    }
+
+    private void drawLineDepthTested(
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            int x0,
+            int y0,
+            int x1,
+            int y1,
+            float z0,
+            float z1,
+            int color) {
+        float invZ0 = 1.0f / z0;
+        float invZ1 = 1.0f / z1;
+        int adx = Math.abs(x1 - x0);
+        int ady = Math.abs(y1 - y0);
+        int denom = Math.max(1, Math.max(adx, ady));
+        int sx = x0 < x1 ? 1 : -1;
+        int sy = y0 < y1 ? 1 : -1;
+        int dx = adx;
+        int dy = -ady;
+        int error = dx + dy;
+        int step = 0;
+
+        while (true) {
+            float t = step / (float) denom;
+            float invZ = invZ0 + t * (invZ1 - invZ0);
+            float zLine = 1.0f / invZ;
+            plotGridLinePixel(pixels, depthBuffer, width, height, x0, y0, zLine, color);
+            if (x0 == x1 && y0 == y1) {
+                break;
+            }
+            int e2 = 2 * error;
+            if (e2 >= dy) {
+                error += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                error += dx;
+                y0 += sy;
+            }
+            step++;
+        }
+    }
+
+    private void plotGridLinePixel(
+            int[] pixels,
+            float[] depthBuffer,
+            int width,
+            int height,
+            int x,
+            int y,
+            float zLine,
+            int color) {
+        if (x < 0 || x >= width || y < 0 || y >= height) {
+            return;
+        }
+        int idx = y * width + x;
+        float bufZ = depthBuffer[idx];
+        if (bufZ == Float.POSITIVE_INFINITY) {
+            return;
+        }
+        if (zLine > bufZ + GRID_LINE_DEPTH_EPSILON) {
+            return;
+        }
+        rasterizer.setPixel(pixels, width, height, x, y, color);
     }
 
     private ClippedLine clipWorldLine(PerspectiveCamera camera, Vec3 worldA, Vec3 worldB) {
