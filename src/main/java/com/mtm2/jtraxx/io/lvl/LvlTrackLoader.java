@@ -113,7 +113,13 @@ public final class LvlTrackLoader {
         }
 
         progress("Reading terrain and palette", 28);
-        resolveAsset(group, upper(lines.get(5))).ifPresent(res -> texTextureListLoader.load(document, group, res));
+        resolveAsset(group, upper(lines.get(5))).ifPresent(res -> {
+            if (document.getTrackOrigin() == TrackDocument.TrackOrigin.TERMINAL_VELOCITY) {
+                texTextureListLoader.loadPreservingTextureSlots(document, group, res);
+            } else {
+                texTextureListLoader.load(document, group, res);
+            }
+        });
         String ttyName = upper(lines.get(5)).replace(".TEX", ".TTY");
         resolveAsset(group, ttyName).map(group::readBytes).ifPresent(bytes -> ttyMetadataLoader.load(document, bytes));
 

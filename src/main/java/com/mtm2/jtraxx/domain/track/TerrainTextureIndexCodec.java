@@ -101,11 +101,11 @@ public final class TerrainTextureIndexCodec {
             return -1;
         }
         int clrIndex = terrainIndex;
-        if (document.getTrackOrigin() == TrackOrigin.TERMINAL_VELOCITY && usesExpandedTvFamilyTextureIndexes(document)) {
+        if (usesTransposedTvFamilyClr(document)) {
             int gridSize = document.getTerrain().getGridSize();
             int gx = terrainIndex % gridSize;
             int gy = terrainIndex / gridSize;
-            clrIndex = gy + gx * gridSize;
+            clrIndex = gx + gy * gridSize;
         }
         if (clrIndex < 0 || clrIndex >= clr.length) {
             return -1;
@@ -128,9 +128,13 @@ public final class TerrainTextureIndexCodec {
         return idx6;
     }
 
+    public static boolean usesTransposedTvFamilyClr(TrackDocument document) {
+        return document.getTrackOrigin() == TrackOrigin.TERMINAL_VELOCITY && usesExpandedTvFamilyTextureIndexes(document);
+    }
+
     /**
      * BUGHUNT-style TV/F3 maps have more than 64 terrain textures, so the CLR byte is a full texture index and the
-     * map is stored in the transposed order used by the original flight data. Smaller TV/F3 texture sets keep the
+     * map is stored in row-major order with full-byte texture slots. Smaller TV/F3 texture sets keep the
      * 0.6.5 behavior: row-major cells with high two bits used as rotation.
      */
     private static boolean usesExpandedTvFamilyTextureIndexes(TrackDocument document) {

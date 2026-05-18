@@ -31,12 +31,26 @@ public final class TexTextureListLoader {
     }
 
     public void load(TrackDocument document, PodArchiveGroup group, PodArchiveGroup.Resolved texRef) {
+        load(document, group, texRef, false);
+    }
+
+    public void loadPreservingTextureSlots(TrackDocument document, PodArchiveGroup group, PodArchiveGroup.Resolved texRef) {
+        load(document, group, texRef, true);
+    }
+
+    private void load(
+            TrackDocument document,
+            PodArchiveGroup group,
+            PodArchiveGroup.Resolved texRef,
+            boolean preserveTextureSlots) {
         List<String> lines = toLines(group.readBytes(texRef));
         int textureCount = parseInt(lines.isEmpty() ? "0" : lines.get(0), 0);
         for (int i = 0; i < textureCount && i + 1 < lines.size(); i++) {
             String textureName = upper(lines.get(i + 1));
             progress("Loading texture " + textureName, scaleProgress(i, textureCount, 30, 52));
-            TrackTexture texture = findOrCreateTexture(document.getTextures(), textureName);
+            TrackTexture texture = preserveTextureSlots
+                    ? appendTextureSlot(document.getTextures(), textureName)
+                    : findOrCreateTexture(document.getTextures(), textureName);
             resolveAsset(group, textureName).ifPresent(res -> {
                 texture.setName(res.entry().name());
                 texture.setData(group.readBytes(res));
@@ -53,6 +67,13 @@ public final class TexTextureListLoader {
                         resolveTexturePalette(group, texture.getName()));
             });
         }
+    }
+
+    private TrackTexture appendTextureSlot(List<TrackTexture> textures, String textureName) {
+        TrackTexture texture = new TrackTexture();
+        texture.setName(textureName);
+        textures.add(texture);
+        return texture;
     }
 
     private byte[] resolveTexturePalette(PodArchiveGroup group, String textureName) {

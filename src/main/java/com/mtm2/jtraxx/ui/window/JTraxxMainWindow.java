@@ -693,7 +693,7 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private JPanel buildPaintPanel() {
-        JPanel panel = new JPanel(new GridLayout(0, 2, 6, 6));
+        JPanel panel = new JPanel(new GridLayout(0, 1, 6, 6));
         paintModeCheckBox.addActionListener(event -> {
             if (!paintModeCheckBox.isSelected()) {
                 viewportPanel.setCellOverlay(null, null, null, null);
@@ -701,11 +701,12 @@ public final class JTraxxMainWindow extends JFrame {
         });
         installViewportRefocus(paintModeCheckBox);
         panel.add(paintModeCheckBox);
-        panel.add(new JLabel(""));
-        panel.add(new JLabel("Width"));
-        panel.add(paintWidthSpinner);
-        panel.add(new JLabel("Height"));
-        panel.add(paintHeightSpinner);
+        JPanel sizePanel = new JPanel(new GridLayout(0, 2, 6, 6));
+        sizePanel.add(new JLabel("Width"));
+        sizePanel.add(paintWidthSpinner);
+        sizePanel.add(new JLabel("Height"));
+        sizePanel.add(paintHeightSpinner);
+        panel.add(sizePanel);
         paintTextureLabel.setToolTipText("Texture selected from View > Textures or the texture context menu.");
         panel.add(paintTextureLabel);
         JButton choose = new JButton("Textures...");
@@ -5124,7 +5125,7 @@ public final class JTraxxMainWindow extends JFrame {
                     showColliderBoxesCheckBox.isSelected(),
                     preferences.effectiveShowHellbenderUndergroundDefObjects(),
                     displayGamma,
-                    defaultFlightTerrainTextureRotationQuarterTurns());
+                    flightTerrainTextureRotationQuarterTurns());
         }
 
         float effectiveFov = clamp(60.0f / Math.max(0.1f, zoomSlider.getValue() / 100.0f), 12.0f, 120.0f);
@@ -5158,7 +5159,7 @@ public final class JTraxxMainWindow extends JFrame {
                 showColliderBoxesCheckBox.isSelected(),
                 preferences.effectiveShowHellbenderUndergroundDefObjects(),
                 displayGamma,
-                    defaultFlightTerrainTextureRotationQuarterTurns());
+                    flightTerrainTextureRotationQuarterTurns());
     }
 
     private RenderFrame createMiniMapFrame() {
@@ -5280,13 +5281,12 @@ public final class JTraxxMainWindow extends JFrame {
         cameraLocationLabel.setText(sb.toString());
     }
 
-    /**
-     * Default CLR quarter-turn fudge for flight POD maps. TV/Fury³ CLR is transposed (row=X, col=Z) relative to
-     * JTraxx's (row=Z, col=X) assumption; the transposition is corrected in SoftwareTerrainSampler, so no rotation
-     * fudge is needed. Hellbender and others use 0.
-     */
-    private int defaultFlightTerrainTextureRotationQuarterTurns() {
-        return 0;
+    private int flightTerrainTextureRotationQuarterTurns() {
+        if (currentDocument == null
+                || currentDocument.getTrackOrigin() != TrackDocument.TrackOrigin.TERMINAL_VELOCITY) {
+            return 0;
+        }
+        return 3;
     }
 
     private BufferedImage toImage(RenderFrame frame) {
