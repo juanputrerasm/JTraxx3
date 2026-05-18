@@ -6,6 +6,7 @@ import static com.mtm2.jtraxx.render.software.SoftwareColorMath.modulateColor;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.domain.track.TerrainTextureIndexCodec;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
 
 final class SoftwareTerrainSampler {
@@ -46,9 +47,10 @@ final class SoftwareTerrainSampler {
             int terrainIndex,
             int localX,
             int localY) {
-        int textureIndex = readTextureIndex(document, clr, terrainIndex);
+        int textureIndex = TerrainTextureIndexCodec.readTextureIndex(document, terrainIndex);
         int textureAlignment =
-                applyFlightTerrainTextureRotationFudge(document, viewport, readTextureAlignment(document, clr, terrainIndex));
+                applyFlightTerrainTextureRotationFudge(
+                        document, viewport, TerrainTextureIndexCodec.readTextureAlignment(document, terrainIndex));
         int argb = textureSampler.sampleTerrainTextureColor(
                 document.getTextures(), textureIndex, localX, localY, textureAlignment, palette);
         if (argb == 0) {
@@ -146,127 +148,6 @@ final class SoftwareTerrainSampler {
             return blend(argb, FLAT_WATER_GRID_LINE, 0.55f);
         }
         return blend(argb, WATER_TINT, 0.35f);
-    }
-
-    private int readTextureIndex(byte[] clr, int terrainIndex, int clrBytesPerCell) {
-        if (clr == null || terrainIndex < 0) {
-            return -1;
-        }
-        if (clrBytesPerCell == 1) {
-            if (terrainIndex >= clr.length) {
-                return -1;
-            }
-            return Byte.toUnsignedInt(clr[terrainIndex]);
-        }
-        int offset = terrainIndex * 2;
-        if (offset + 1 >= clr.length) {
-            return -1;
-        }
-        int value = Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
-        return value & 0x0FFF;
-    }
-
-    private int readTextureIndex(TrackDocument document, byte[] clr, int terrainIndex) {
-        int stride = document.getTerrain().getClrBytesPerCell();
-        if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
-            TrackOrigin o = document.getTrackOrigin();
-            if (o == TrackOrigin.TERMINAL_VELOCITY) {
-                int gridSize = document.getTerrain().getGridSize();
-                int gx = terrainIndex % gridSize;
-                int gy = terrainIndex / gridSize;
-                int clrIndex = gy + gx * gridSize;
-                if (clrIndex < 0 || clrIndex >= clr.length) {
-                    return -1;
-                }
-                int b = Byte.toUnsignedInt(clr[clrIndex]);
-                int idx6 = b & 0x3F;
-                int textureCount = document.getTextures().size();
-                if (textureCount > 0 && idx6 < textureCount) {
-                    return idx6;
-                }
-                if (textureCount > 0) {
-                    return Math.min(Math.max(b, 0), textureCount - 1);
-                }
-                return idx6;
-            }
-            int b = Byte.toUnsignedInt(clr[terrainIndex]);
-            if (clrPacked6Texture2Rotation(document, b)) {
-                return b & 0x3F;
-            }
-            int textureCount = document.getTextures().size();
-            if (textureCount > 0) {
-                return Math.min(Math.max(b, 0), textureCount - 1);
-            }
-            return b;
-        }
-        int normal = readTextureIndex(clr, terrainIndex, stride);
-        if (stride != 2 || document.getTerrain().getRawBytesPerCell() != 2 || clr == null) {
-            return normal;
-        }
-        int offset = terrainIndex * 2;
-        if (offset + 1 >= clr.length) {
-            return normal;
-        }
-        int lo = Byte.toUnsignedInt(clr[offset]);
-        int hi = Byte.toUnsignedInt(clr[offset + 1]);
-        int swapped = (hi | (lo << 8)) & 0x0FFF;
-        int textureCount = document.getTextures().size();
-        if (textureCount < 1) {
-            return normal;
-        }
-        boolean normalValid = normal >= 0 && normal < textureCount;
-        boolean swappedValid = swapped >= 0 && swapped < textureCount;
-        if (!normalValid && swappedValid) {
-            return swapped;
-        }
-        return normal;
-    }
-
-    private int readTextureAlignment(TrackDocument document, byte[] clr, int terrainIndex) {
-        int stride = document.getTerrain().getClrBytesPerCell();
-        if (stride == 1 && clr != null && terrainIndex >= 0 && terrainIndex < clr.length) {
-            TrackOrigin o = document.getTrackOrigin();
-            if (o == TrackOrigin.TERMINAL_VELOCITY) {
-                int gridSize = document.getTerrain().getGridSize();
-                int gx = terrainIndex % gridSize;
-                int gy = terrainIndex / gridSize;
-                int clrIndex = gy + gx * gridSize;
-                if (clrIndex < 0 || clrIndex >= clr.length) {
-                    return 0;
-                }
-                int b = Byte.toUnsignedInt(clr[clrIndex]);
-                int idx6 = b & 0x3F;
-                int textureCount = document.getTextures().size();
-                if (textureCount <= 0 || idx6 < textureCount) {
-                    return ((b >>> 6) & 3) << 14;
-                }
-                return 0;
-            }
-            int b = Byte.toUnsignedInt(clr[terrainIndex]);
-            if (clrPacked6Texture2Rotation(document, b)) {
-                int rot = (b >>> 6) & 3;
-                return rot << 14;
-            }
-            return 0;
-        }
-        if (clr == null || stride != 2) {
-            return 0;
-        }
-        int offset = terrainIndex * 2;
-        if (offset + 1 >= clr.length) {
-            return 0;
-        }
-        int value = Byte.toUnsignedInt(clr[offset]) | (Byte.toUnsignedInt(clr[offset + 1]) << 8);
-        return value & 0xF000;
-    }
-
-    /**
-     * TV/F3 1-byte CLR: low 6 bits texture index, high 2 bits 90-degree rotation, when texture count <= 64.
-     * Hellbender and other packs with >64 textures use the full byte as index.
-     */
-    private static boolean clrPacked6Texture2Rotation(TrackDocument document, int clrByte) {
-        int textureCount = document.getTextures().size();
-        return textureCount > 0 && textureCount <= 64 && (clrByte & 0x3F) < textureCount;
     }
 
     private TextureCoordinate[] baseTextureCornerSequence(int textureWidth, int textureHeight) {

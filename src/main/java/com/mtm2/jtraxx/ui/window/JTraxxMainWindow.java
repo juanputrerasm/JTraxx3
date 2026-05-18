@@ -10,6 +10,7 @@ import com.mtm2.jtraxx.domain.track.TrackSound;
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
+import com.mtm2.jtraxx.domain.track.TerrainTextureIndexCodec;
 import com.mtm2.jtraxx.app.OpenedTrackPod;
 import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.TrackDocumentLoader;
@@ -3908,9 +3909,8 @@ public final class JTraxxMainWindow extends JFrame {
         int index = clampedX + clampedY * g;
         int altitude = currentDocument.getTerrain().sampleLegacyHeightWholeAt(clampedX, clampedY);
         int textureIndex = -1;
-        byte[] clr = currentDocument.getTerrain().getClrData();
-        if (clr != null && index * 2 + 1 < clr.length) {
-            textureIndex = (Byte.toUnsignedInt(clr[index * 2]) | (Byte.toUnsignedInt(clr[index * 2 + 1]) << 8)) & 0x0FFF;
+        if (currentDocument.getTerrain().getClrData() != null) {
+            textureIndex = TerrainTextureIndexCodec.readTextureIndex(currentDocument, index);
         }
         String textureName = textureIndex >= 0 && textureIndex < currentDocument.getTextures().size()
                 ? Objects.toString(currentDocument.getTextures().get(textureIndex).getName(), "<unnamed>")
