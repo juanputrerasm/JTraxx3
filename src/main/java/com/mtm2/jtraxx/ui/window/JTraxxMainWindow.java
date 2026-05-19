@@ -313,6 +313,7 @@ public final class JTraxxMainWindow extends JFrame {
     private int terrainAreaClipboardWidth;
     private int terrainAreaClipboardHeight;
     private boolean syncingGroundBoxPanel;
+    private boolean rebuildingSceneBrowser;
 
     public JTraxxMainWindow(Path initialPath) {
         super(APP_NAME + " v" + APP_VERSION);
@@ -565,7 +566,7 @@ public final class JTraxxMainWindow extends JFrame {
         JPanel panel = new JPanel(new BorderLayout(6, 6));
         sceneList.setVisibleRowCount(8);
         sceneList.addListSelectionListener(event -> {
-            if (!event.getValueIsAdjusting()) {
+            if (!event.getValueIsAdjusting() && !rebuildingSceneBrowser) {
                 updateInspector();
                 rerender();
             }
@@ -1126,8 +1127,13 @@ public final class JTraxxMainWindow extends JFrame {
         SpinnerNumberModel my = (SpinnerNumberModel) cameraYSpinner.getModel();
         mx.setMaximum(max);
         my.setMaximum(max);
-        cameraXSpinner.setValue(clampInt(((Number) cameraXSpinner.getValue()).intValue(), 0, max));
-        cameraYSpinner.setValue(clampInt(((Number) cameraYSpinner.getValue()).intValue(), 0, max));
+        batchingCameraControlUpdate = true;
+        try {
+            cameraXSpinner.setValue(clampInt(((Number) cameraXSpinner.getValue()).intValue(), 0, max));
+            cameraYSpinner.setValue(clampInt(((Number) cameraYSpinner.getValue()).intValue(), 0, max));
+        } finally {
+            batchingCameraControlUpdate = false;
+        }
     }
 
     private void bindNavigationKeys() {
@@ -2960,13 +2966,18 @@ public final class JTraxxMainWindow extends JFrame {
         int[] center = TrackViewSupport.computeSuggestedCenter(currentDocument);
         topDownCenterX = center[0];
         topDownCenterY = center[1];
-        cameraXSpinner.setValue(defaults.cameraX());
-        cameraYSpinner.setValue(defaults.cameraY());
-        cameraZSpinner.setValue(defaults.cameraZ());
-        yawSpinner.setValue((double) defaults.yawDegrees());
-        pitchSpinner.setValue((double) defaults.pitchDegrees());
-        zoomSlider.setValue(60);
-        perspectiveModeButton.setSelected(true);
+        batchingCameraControlUpdate = true;
+        try {
+            cameraXSpinner.setValue(defaults.cameraX());
+            cameraYSpinner.setValue(defaults.cameraY());
+            cameraZSpinner.setValue(defaults.cameraZ());
+            yawSpinner.setValue((double) defaults.yawDegrees());
+            pitchSpinner.setValue((double) defaults.pitchDegrees());
+            zoomSlider.setValue(60);
+            perspectiveModeButton.setSelected(true);
+        } finally {
+            batchingCameraControlUpdate = false;
+        }
     }
 
     private void setProjectionMode(boolean perspective) {
@@ -5383,93 +5394,97 @@ public final class JTraxxMainWindow extends JFrame {
     }
 
     private void rebuildSceneBrowser(String selectionKey) {
-        sceneListModel.clear();
-        if (currentDocument == null) {
-            updateInspector();
-            return;
-        }
+        rebuildingSceneBrowser = true;
+        try {
+            sceneListModel.clear();
+            if (currentDocument == null) {
+                updateInspector();
+                return;
+            }
 
-        if (currentDocument.getBackdrop() != null) {
-            TrackModel backdrop = currentDocument.getBackdrop();
-            sceneListModel.addElement(new SceneItem(
-                    "backdrop",
-                    "Background",
-                    Objects.toString(backdrop.getName(), "<unnamed backdrop>"),
-                    "Backdrop shell (" + backdrop.getPolygons().size() + " polygons)",
-                    null,
-                    backdrop));
-        }
+            if (currentDocument.getBackdrop() != null) {
+                TrackModel backdrop = currentDocument.getBackdrop();
+                sceneListModel.addElement(new SceneItem(
+                        "backdrop",
+                        "Background",
+                        Objects.toString(backdrop.getName(), "<unnamed backdrop>"),
+                        "Backdrop shell (" + backdrop.getPolygons().size() + " polygons)",
+                        null,
+                        backdrop));
+            }
 
-        for (int i = 0; i < currentDocument.getBoxes().size(); i++) {
-            TrackBox box = currentDocument.getBoxes().get(i);
-            String modelName = Objects.toString(box.getModelName(), "").trim();
-            boolean emptyBox = modelName.isBlank();
-            sceneListModel.addElement(new SceneItem(
-                    "box:" + i,
-                    "Model",
-                    emptyBox ? "Box #" + i : modelName,
-                    TrackBoxObjectType.label(box.getType()) + " (" + box.getType() + "), "
-                            + formatPosition(box.getPosition()),
-                    new int[] { box.getPosition()[0], box.getPosition()[1], box.getPosition()[2] },
-                    box));
-        }
+            for (int i = 0; i < currentDocument.getBoxes().size(); i++) {
+                TrackBox box = currentDocument.getBoxes().get(i);
+                String modelName = Objects.toString(box.getModelName(), "").trim();
+                boolean emptyBox = modelName.isBlank();
+                sceneListModel.addElement(new SceneItem(
+                        "box:" + i,
+                        "Model",
+                        emptyBox ? "Box #" + i : modelName,
+                        TrackBoxObjectType.label(box.getType()) + " (" + box.getType() + "), "
+                                + formatPosition(box.getPosition()),
+                        new int[] { box.getPosition()[0], box.getPosition()[1], box.getPosition()[2] },
+                        box));
+            }
 
-        for (int i = 0; i < currentDocument.getRaceTrackSurfaces().size(); i++) {
-            RaceTrackSurface surface = currentDocument.getRaceTrackSurfaces().get(i);
-            float[] anchor = surface.getAnchor();
-            int[] focus = TrackDocument.legacyWorldTripletFromFloats(anchor[0], anchor[1], anchor[2]);
-            int segN = surface.getSegmentTypes() != null ? surface.getSegmentTypes().length : 0;
-            int ptN = surface.getPoints() != null ? surface.getPoints().length : 0;
-            sceneListModel.addElement(new SceneItem(
-                    "raceTrack:" + i,
-                    "Road",
-                    "CPR road #" + i,
-                    "curveFlag=" + surface.getCurveFlag() + ", segments=" + segN + ", points=" + ptN,
-                    new int[] { focus[0], focus[1], focus[2] },
-                    surface));
-        }
+            for (int i = 0; i < currentDocument.getRaceTrackSurfaces().size(); i++) {
+                RaceTrackSurface surface = currentDocument.getRaceTrackSurfaces().get(i);
+                float[] anchor = surface.getAnchor();
+                int[] focus = TrackDocument.legacyWorldTripletFromFloats(anchor[0], anchor[1], anchor[2]);
+                int segN = surface.getSegmentTypes() != null ? surface.getSegmentTypes().length : 0;
+                int ptN = surface.getPoints() != null ? surface.getPoints().length : 0;
+                sceneListModel.addElement(new SceneItem(
+                        "raceTrack:" + i,
+                        "Road",
+                        "CPR road #" + i,
+                        "curveFlag=" + surface.getCurveFlag() + ", segments=" + segN + ", points=" + ptN,
+                        new int[] { focus[0], focus[1], focus[2] },
+                        surface));
+            }
 
-        for (int i = 0; i < currentDocument.getGroundBoxes().size(); i++) {
-            TrackGroundBox box = currentDocument.getGroundBoxes().get(i);
-            sceneListModel.addElement(new SceneItem(
-                    "groundBox:" + i,
-                    "Ground Box",
-                    "#" + i + " " + box.getWidth() + "x" + box.getHeight(),
-                    formatPosition(box.getMidX(), box.getMidY(), box.getMidZ()),
-                    new int[] { box.getMidX(), box.getMidY(), box.getMidZ() },
-                    box));
-        }
+            for (int i = 0; i < currentDocument.getGroundBoxes().size(); i++) {
+                TrackGroundBox box = currentDocument.getGroundBoxes().get(i);
+                sceneListModel.addElement(new SceneItem(
+                        "groundBox:" + i,
+                        "Ground Box",
+                        "#" + i + " " + box.getWidth() + "x" + box.getHeight(),
+                        formatPosition(box.getMidX(), box.getMidY(), box.getMidZ()),
+                        new int[] { box.getMidX(), box.getMidY(), box.getMidZ() },
+                        box));
+            }
 
-        for (int i = 0; i < currentDocument.getTrucks().size(); i++) {
-            TrackTruck truck = currentDocument.getTrucks().get(i);
-            sceneListModel.addElement(new SceneItem(
-                    "truck:" + i,
-                    "Truck",
-                    "#" + i + " " + Objects.toString(truck.getName(), "<unnamed truck>"),
-                    "Course " + truck.getCourse() + ", " + formatPosition(truck.getPosition()),
-                    new int[] { truck.getPosition()[0], truck.getPosition()[1], truck.getPosition()[2] },
-                    truck));
-        }
+            for (int i = 0; i < currentDocument.getTrucks().size(); i++) {
+                TrackTruck truck = currentDocument.getTrucks().get(i);
+                sceneListModel.addElement(new SceneItem(
+                        "truck:" + i,
+                        "Truck",
+                        "#" + i + " " + Objects.toString(truck.getName(), "<unnamed truck>"),
+                        "Course " + truck.getCourse() + ", " + formatPosition(truck.getPosition()),
+                        new int[] { truck.getPosition()[0], truck.getPosition()[1], truck.getPosition()[2] },
+                        truck));
+            }
 
-        for (int i = 0; i < currentDocument.getSounds().size(); i++) {
-            TrackSound sound = currentDocument.getSounds().get(i);
-            sceneListModel.addElement(new SceneItem(
-                    "sound:" + i,
-                    "Sound",
-                    "#" + i + " " + Objects.toString(sound.getName(), "<unnamed sound>"),
-                    "Flags " + sound.getFlags(),
-                    null,
-                    sound));
-        }
+            for (int i = 0; i < currentDocument.getSounds().size(); i++) {
+                TrackSound sound = currentDocument.getSounds().get(i);
+                sceneListModel.addElement(new SceneItem(
+                        "sound:" + i,
+                        "Sound",
+                        "#" + i + " " + Objects.toString(sound.getName(), "<unnamed sound>"),
+                        "Flags " + sound.getFlags(),
+                        null,
+                        sound));
+            }
 
-        if (selectionKey != null && selectSceneItemByKey(selectionKey)) {
-            return;
+            if (selectionKey == null || !selectSceneItemByKey(selectionKey)) {
+                if (!sceneListModel.isEmpty()) {
+                    sceneList.setSelectedIndex(0);
+                }
+            }
+        } finally {
+            rebuildingSceneBrowser = false;
         }
-        if (!sceneListModel.isEmpty()) {
-            sceneList.setSelectedIndex(0);
-        } else {
-            updateInspector();
-        }
+        updateInspector();
+        rerender();
     }
 
     private void updateInspector() {
