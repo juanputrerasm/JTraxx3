@@ -39,6 +39,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextField;
+import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
@@ -53,8 +54,12 @@ public final class ModelViewerDialog extends JDialog {
     private final JList<ModelItem> modelList = new JList<>(modelListModel);
     private final JLabel previewLabel = new JLabel("No model", JLabel.CENTER);
     private final JTextField nameField = new JTextField();
+    private final JTextField formatField = new JTextField();
     private final JTextField verticesField = new JTextField();
     private final JTextField polygonsField = new JTextField();
+    private final JTextField baseZField = new JTextField();
+    private final JTextField magnifyField = new JTextField();
+    private final JTextArea metadataArea = new JTextArea(8, 24);
     private final JSlider yawSlider = new JSlider(-180, 180, 0);
     private final JSlider pitchSlider = new JSlider(-90, 90, 0);
     private TrackModel clipboard;
@@ -115,18 +120,41 @@ public final class ModelViewerDialog extends JDialog {
         previewPanel.add(pitchSlider, BorderLayout.EAST);
 
         JPanel details = new JPanel(new GridLayout(0, 2, 4, 4));
+        nameField.setEditable(true);
+        formatField.setEditable(false);
         verticesField.setEditable(false);
         polygonsField.setEditable(false);
+        baseZField.setEditable(false);
+        magnifyField.setEditable(false);
+        details.add(new JLabel("Name"));
+        details.add(nameField);
+        details.add(new JLabel("Format"));
+        details.add(formatField);
         details.add(new JLabel("Vertices"));
         details.add(verticesField);
         details.add(new JLabel("Polygons"));
         details.add(polygonsField);
+        details.add(new JLabel("Base Z"));
+        details.add(baseZField);
+        details.add(new JLabel("Magnify"));
+        details.add(magnifyField);
+
+        metadataArea.setEditable(false);
+        metadataArea.setLineWrap(false);
+        metadataArea.setWrapStyleWord(false);
+        metadataArea.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 12));
+        JScrollPane metadataScroll = new JScrollPane(metadataArea);
+        metadataScroll.setBorder(BorderFactory.createTitledBorder("BIN Metadata"));
+
+        JPanel centerPanel = new JPanel(new BorderLayout(4, 8));
+        centerPanel.add(details, BorderLayout.NORTH);
+        centerPanel.add(metadataScroll, BorderLayout.CENTER);
 
         JButton apply = new JButton("Apply");
         apply.addActionListener(event -> applySelectedModel());
         JPanel right = new JPanel(new BorderLayout(4, 8));
         right.add(previewPanel, BorderLayout.NORTH);
-        right.add(details, BorderLayout.CENTER);
+        right.add(centerPanel, BorderLayout.CENTER);
         right.add(apply, BorderLayout.SOUTH);
         content.add(right, BorderLayout.CENTER);
 
@@ -189,16 +217,25 @@ public final class ModelViewerDialog extends JDialog {
         ModelItem item = selectedItem();
         if (item == null) {
             nameField.setText("");
+            formatField.setText("");
             verticesField.setText("");
             polygonsField.setText("");
+            baseZField.setText("");
+            magnifyField.setText("");
+            metadataArea.setText("");
             previewLabel.setIcon(null);
             previewLabel.setText("No model");
             return;
         }
         TrackModel model = item.model();
         nameField.setText(Objects.toString(model.getName(), ""));
+        formatField.setText(Objects.toString(model.getFormat(), ""));
         verticesField.setText(Integer.toString(model.getVertices().size()));
         polygonsField.setText(Integer.toString(model.getPolygons().size()));
+        baseZField.setText(Integer.toString(model.getBaseZ()));
+        magnifyField.setText(Integer.toString(model.getMagnifyPower()));
+        metadataArea.setText(buildMetadataSummary(model));
+        metadataArea.setCaretPosition(0);
         previewLabel.setText("");
         previewLabel.setIcon(new ImageIcon(renderPreview(model)));
     }
@@ -243,7 +280,9 @@ public final class ModelViewerDialog extends JDialog {
                 }
             }
             if (shape.npoints >= 3) {
-                int color = textureColors.getOrDefault(normalize(polygon.textureName()), 0xFF606060);
+                int color = polygon.isSolidColorFace()
+                        ? (0xFF000000 | (polygon.solidColorRgb() & 0x00FFFFFF))
+                        : textureColors.getOrDefault(normalize(polygon.textureName()), 0xFF606060);
                 g.setColor(new Color(color, true));
                 g.fillPolygon(shape);
             }
@@ -362,8 +401,10 @@ public final class ModelViewerDialog extends JDialog {
         copy.setName(source.getName());
         copy.setData(source.getData() != null ? source.getData().clone() : null);
         copy.setBaseZ(source.getBaseZ());
+        copy.setMagnifyPower(source.getMagnifyPower());
         copy.setFormat(source.getFormat());
         copy.setGeometryDecoded(source.isGeometryDecoded());
+        copy.setRawVertexBounds(source.getRawVertexBounds());
         copy.setAnimatedTexturesSpec(source.getAnimatedTexturesSpec());
         copy.getAnimatedTextureNames().addAll(source.getAnimatedTextureNames());
         copy.getVertices().addAll(source.getVertices());
@@ -542,6 +583,57 @@ public final class ModelViewerDialog extends JDialog {
 
     private static String normalize(String value) {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String buildMetadataSummary(TrackModel model) {
+        Map<Integer, Integer> faceTypes = new java.util.TreeMap<>();
+        int solidFaces = 0;
+        int transparentFaces = 0;
+        int texturedFaces = 0;
+        int storedHeaderFaces = 0;
+        for (TrackModelPolygon polygon : model.getPolygons()) {
+            faceTypes.merge(polygon.type(), 1, Integer::sum);
+            if (polygon.isSolidColorFace()) {
+                solidFaces++;
+            } else if (polygon.textureName() != null && !polygon.textureName().isBlank()) {
+                texturedFaces++;
+            }
+            if (polygon.usesTextureTransparency()) {
+                transparentFaces++;
+            }
+            if (polygon.storedNormalX() != 0
+                    || polygon.storedNormalY() != 0
+                    || polygon.storedNormalZ() != 0
+                    || polygon.faceMagic() != 0) {
+                storedHeaderFaces++;
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Decoded geometry: ").append(model.isGeometryDecoded() ? "yes" : "no").append('\n');
+        sb.append("Backdrop: ").append(model.isBackdrop() ? "yes" : "no").append('\n');
+        sb.append("Missing POD asset: ").append(model.isMissingPodAsset() ? "yes" : "no").append('\n');
+        if (model.getRawVertexBounds() != null) {
+            sb.append("Raw bounds: ").append(model.getRawVertexBounds().describe()).append('\n');
+        }
+        sb.append("Animated textures: ").append(model.getAnimatedTextureNames().size()).append('\n');
+        sb.append("Solid faces (0x19): ").append(solidFaces).append('\n');
+        sb.append("Transparent faces (0x11/0x33): ").append(transparentFaces).append('\n');
+        sb.append("Textured faces: ").append(texturedFaces).append('\n');
+        sb.append("Stored face headers: ").append(storedHeaderFaces).append('/').append(model.getPolygons().size()).append('\n');
+        sb.append("Face types:");
+        if (faceTypes.isEmpty()) {
+            sb.append(" none");
+        } else {
+            for (Map.Entry<Integer, Integer> entry : faceTypes.entrySet()) {
+                sb.append('\n')
+                        .append("  0x")
+                        .append(String.format(Locale.ROOT, "%02X", entry.getKey()))
+                        .append(" = ")
+                        .append(entry.getValue());
+            }
+        }
+        return sb.toString();
     }
 
     private record Bounds(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {

@@ -115,7 +115,6 @@ Useful commands:
 - `src/main/java/`: desktop app, renderers, editors, loaders, writers, and domain model
 - `src/test/java/`: format, domain, and architecture tests
 - `docs/`: reverse-engineering notes, architecture docs, format analysis, and performance investigations
-- `measurements/`: local profiling and GC/JFR artifacts
 
 ## Community and References
 
@@ -128,10 +127,6 @@ Useful commands:
 - Preferences are stored in `APPDATA/JTraxx/preferences.json` on Windows or `~/.jtraxx/preferences.json` elsewhere
 - The desktop renderer is implemented in software, not through a native graphics dependency
 
-```bash
-mvn -Pnative -DskipTests package
-```
-
 ## Missing Features
 
 - Authoring support for CART Precision Racing, Hellbender, Terminal Velocity, and Fury3 is still missing
@@ -143,4 +138,4 @@ mvn -Pnative -DskipTests package
 
 ## Status
 
-JTraxx3 is already a substantial TRI track tooling project with desktop viewing, editing, conversion, extraction, and analysis in one workspace. The `docs/` directory captures deeper format research, architecture decisions, and ongoing restoration and performance work.
+JTraxx is already a substantial TRI track tooling project with desktop viewing, editing, conversion, extraction, and analysis in one workspace. The `docs/` directory captures deeper format research, architecture decisions, and ongoing restoration and performance work.

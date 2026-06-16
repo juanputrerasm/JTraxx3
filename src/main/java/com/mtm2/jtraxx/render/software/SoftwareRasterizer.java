@@ -142,7 +142,8 @@ final class SoftwareRasterizer {
             TrackTexture texture,
             int[] palette,
             float brightness,
-            boolean repeating) {
+            boolean repeating,
+            boolean transparentPaletteIndexZero) {
         float area = edgeFunction(a.screenX(), a.screenY(), b.screenX(), b.screenY(), c.screenX(), c.screenY());
         if (Math.abs(area) < 0.0001f) {
             return;
@@ -192,7 +193,7 @@ final class SoftwareRasterizer {
 
                 float u = (uOverZA * w0 + uOverZB * w1 + uOverZC * w2) / invZ;
                 float v = (vOverZA * w0 + vOverZB * w1 + vOverZC * w2) / invZ;
-                int color = textureSampler.sampleTexture(texture, u, v, repeating, palette);
+                int color = textureSampler.sampleTexture(texture, u, v, repeating, palette, transparentPaletteIndexZero);
                 if ((color >>> 24) == 0) {
                     continue;
                 }

@@ -269,6 +269,7 @@ public final class JTraxxApplication {
                             true,
                             true,
                             true,
+                            true,
                             ViewportDefinition.WaterRenderStyle.TEXTURED_TINT,
                             true,
                             -1,

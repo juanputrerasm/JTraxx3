@@ -8,6 +8,8 @@ public final class TrackBoxObjectType {
 
     public static final int TYPE_CRUSH = 98;
     public static final int TYPE_RAMP = 99;
+    public static final int TYPE_CHECKPOINT = 6;
+    public static final int TYPE_NO_COLLIDE_FACING = 8;
 
     private static final String[] COMBO_LABELS = {
         "Default",

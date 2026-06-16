@@ -30,8 +30,8 @@ public final class LightingDialog extends JDialog {
         setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         setLayout(new BorderLayout(8, 8));
 
-        darkSlider = new JSlider(JSlider.VERTICAL, 0, 100, 30);
-        darkLabel = new JLabel("30%");
+        darkSlider = new JSlider(JSlider.VERTICAL, 0, 100, 100);
+        darkLabel = new JLabel("100%");
         brightSlider = new JSlider(JSlider.VERTICAL, 0, 100, 100);
         brightLabel = new JLabel("100%");
 

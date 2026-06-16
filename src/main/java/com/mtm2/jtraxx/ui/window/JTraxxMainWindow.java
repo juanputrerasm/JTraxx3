@@ -180,6 +180,7 @@ public final class JTraxxMainWindow extends JFrame {
     private final JCheckBox showCoursesCheckBox = new JCheckBox("Courses", true);
     private final JCheckBox alwaysShowMainCourseCheckBox = new JCheckBox("Always show main", true);
     private final JCheckBox showObjectsCheckBox = new JCheckBox("Objects", true);
+    private final JCheckBox showBillboardsCheckBox = new JCheckBox("Billboards", true);
     private final JCheckBox showGroundBoxesCheckBox = new JCheckBox("Ground boxes", true);
     private final JCheckBox showModelGridCheckBox = new JCheckBox("Object grid", true);
     private final JCheckBox showGroundBoxGridCheckBox = new JCheckBox("Ground box grid", true);
@@ -192,8 +193,8 @@ public final class JTraxxMainWindow extends JFrame {
     private boolean showSelectionText = true;
     private boolean showViewportCoordinateLabel = true;
     private boolean showBackdrop = true;
-    private final JSlider visibleGridSlider = new JSlider(8, 128, 64);
-    private final JLabel visibleGridLabel = new JLabel("Grid size 64");
+    private final JSlider visibleGridSlider = new JSlider(8, 128, 128);
+    private final JLabel visibleGridLabel = new JLabel("Grid size 128");
     private final JSlider zoomSlider = new JSlider(60, 240, 60);
     private final JLabel zoomValueLabel = new JLabel("60%");
     private final JSpinner cameraXSpinner = new JSpinner(new SpinnerNumberModel(8192, 0, 16384, 32));
@@ -728,6 +729,7 @@ public final class JTraxxMainWindow extends JFrame {
         zoomSlider.setMaximumSize(new Dimension(180, zoomSlider.getPreferredSize().height));
         showCoursesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showObjectsCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        showBillboardsCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showGroundBoxesCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showModelGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         showGroundBoxGridCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -741,6 +743,7 @@ public final class JTraxxMainWindow extends JFrame {
         panel.add(Box.createVerticalStrut(6));
         panel.add(showCoursesCheckBox);
         panel.add(showObjectsCheckBox);
+        panel.add(showBillboardsCheckBox);
         panel.add(showGroundBoxesCheckBox);
         panel.add(showModelGridCheckBox);
         panel.add(showGroundBoxGridCheckBox);
@@ -974,6 +977,7 @@ public final class JTraxxMainWindow extends JFrame {
         showObjectsCheckBox.addActionListener(event -> updateObjectSubcontrols());
         showObjectsCheckBox.addActionListener(event -> rerender());
         showObjectsCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
+        showBillboardsCheckBox.addActionListener(event -> rerender());
         showGroundBoxesCheckBox.addActionListener(event -> rerender());
         showGroundBoxesCheckBox.addActionListener(event -> scheduleSidebarPreferencesSave());
         showModelGridCheckBox.addActionListener(event -> rerender());
@@ -1002,6 +1006,7 @@ public final class JTraxxMainWindow extends JFrame {
         installViewportRefocus(showCoursesCheckBox);
         installViewportRefocus(alwaysShowMainCourseCheckBox);
         installViewportRefocus(showObjectsCheckBox);
+        installViewportRefocus(showBillboardsCheckBox);
         installViewportRefocus(showGroundBoxesCheckBox);
         installViewportRefocus(showModelGridCheckBox);
         installViewportRefocus(showGroundBoxGridCheckBox);
@@ -5021,6 +5026,7 @@ public final class JTraxxMainWindow extends JFrame {
 
     private void updateObjectSubcontrols() {
         boolean objectsOn = showObjectsCheckBox.isSelected();
+        showBillboardsCheckBox.setEnabled(objectsOn);
         showModelGridCheckBox.setEnabled(objectsOn);
         showColliderBoxesCheckBox.setEnabled(objectsOn);
     }
@@ -5123,6 +5129,7 @@ public final class JTraxxMainWindow extends JFrame {
                     alwaysShowMainCourseCheckBox.isSelected(),
                     selectedCourseIndex,
                     showObjectsCheckBox.isSelected(),
+                    showBillboardsCheckBox.isSelected(),
                     showGroundBoxesCheckBox.isSelected(),
                     showModelGridCheckBox.isSelected(),
                     showGroundBoxGridCheckBox.isSelected(),
@@ -5156,6 +5163,7 @@ public final class JTraxxMainWindow extends JFrame {
                 alwaysShowMainCourseCheckBox.isSelected(),
                 selectedCourseIndex,
                 showObjectsCheckBox.isSelected(),
+                showBillboardsCheckBox.isSelected(),
                 showGroundBoxesCheckBox.isSelected(),
                 showModelGridCheckBox.isSelected(),
                 showGroundBoxGridCheckBox.isSelected(),

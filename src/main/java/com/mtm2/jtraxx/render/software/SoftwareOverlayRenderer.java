@@ -92,6 +92,9 @@ final class SoftwareOverlayRenderer {
             if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
                 continue;
             }
+            if (box.getType() == TrackBoxObjectType.TYPE_NO_COLLIDE_FACING && !viewport.showBillboards()) {
+                continue;
+            }
             int[] position = box.getPosition();
             int color = i == selectedBoxIndex
                     ? MODEL_WIREFRAME_SELECTED
@@ -216,7 +219,7 @@ final class SoftwareOverlayRenderer {
                     truck.getPosition()[0],
                     truck.getPosition()[1],
                     ALTITUDE_SCALE * truck.getPosition()[2] + 4.0f);
-            float heading = truck.getPsi() + (float) Math.PI;
+            float heading = truck.getPsi();
             Vec3 tip = base.add(rotateZ(new Vec3(0.0f, 40.0f, 0.0f), heading));
             Vec3 left = base.add(rotateZ(new Vec3(-18.0f, -14.0f, 0.0f), heading));
             Vec3 right = base.add(rotateZ(new Vec3(18.0f, -14.0f, 0.0f), heading));

@@ -145,6 +145,9 @@ final class SoftwareModelRenderer {
             if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
                 continue;
             }
+            if (box.getType() == TrackBoxObjectType.TYPE_NO_COLLIDE_FACING && !viewport.showBillboards()) {
+                continue;
+            }
             if (!worldBoundsIntersectScreen(camera, buildBoxPrism(box), width, height)) {
                 continue;
             }
@@ -198,6 +201,9 @@ final class SoftwareModelRenderer {
         for (int i = 0; i < document.getBoxes().size(); i++) {
             TrackBox box = document.getBoxes().get(i);
             if (shouldHideHellbenderUndergroundBox(document, viewport, box)) {
+                continue;
+            }
+            if (box.getType() == TrackBoxObjectType.TYPE_NO_COLLIDE_FACING && !viewport.showBillboards()) {
                 continue;
             }
             if (!worldBoundsIntersectScreen(camera, buildBoxPrism(box), width, height)) {
@@ -288,7 +294,7 @@ final class SoftwareModelRenderer {
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             transformed[i] = transformModelVertex(
-                    document, model, box, model.getVertices().get(i), anchor, modelGeometryDivisor);
+                    document, model, box, model.getVertices().get(i), anchor, modelGeometryDivisor, camera);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -339,15 +345,18 @@ final class SoftwareModelRenderer {
             return;
         }
 
-        int baseColor = MODEL_FILL;
+        int baseColor = polygon.isSolidColorFace()
+                ? (0xFF000000 | (polygon.solidColorRgb() & 0x00FFFFFF))
+                : MODEL_FILL;
         TrackTexture texture = null;
-        if (polygon.textureName() != null && !polygon.textureName().isBlank()) {
+        if (!polygon.isSolidColorFace() && polygon.textureName() != null && !polygon.textureName().isBlank()) {
             baseColor = modelTextureColors.getOrDefault(normalizeName(polygon.textureName()), MODEL_FILL);
             texture = modelTexturesByName.get(normalizeName(polygon.textureName()));
         }
         int shaded = unlit ? baseColor : shadeFace(baseColor, world[0], world[1], world[2]);
         TextureCoordinate[] uv = polygonTextureCoordinates(polygon, texture, trackOrigin);
         float brightness = unlit ? 1.0f : faceBrightness(world[0], world[1], world[2]);
+        boolean transparentTexture = polygon.usesTextureTransparency();
         for (int i = 1; i < world.length - 1; i++) {
             if (texture != null && texture.getData() != null && uv != null && uv.length == world.length) {
                 fillWorldTexturedTriangle(
@@ -365,7 +374,8 @@ final class SoftwareModelRenderer {
                         texture,
                         palette,
                         brightness,
-                        false);
+                        false,
+                        transparentTexture);
             } else {
                 fillWorldTriangle(pixels, depthBuffer, width, height, camera, world[0], world[i], world[i + 1], shaded);
             }
@@ -393,7 +403,7 @@ final class SoftwareModelRenderer {
         ModelAnchor anchor = modelAnchor(model, modelGeometryDivisor);
         for (int i = 0; i < model.getVertices().size(); i++) {
             TrackModelVertex vertex = model.getVertices().get(i);
-            transformed[i] = transformModelVertex(document, model, box, vertex, anchor, modelGeometryDivisor);
+            transformed[i] = transformModelVertex(document, model, box, vertex, anchor, modelGeometryDivisor, camera);
         }
 
         for (TrackModelPolygon polygon : model.getPolygons()) {
@@ -426,18 +436,27 @@ final class SoftwareModelRenderer {
             TrackBox box,
             TrackModelVertex vertex,
             ModelAnchor anchor,
-            float geometryDivisor) {
+            float geometryDivisor,
+            PerspectiveCamera camera) {
         TrackOrigin trackOrigin = document.getTrackOrigin();
         float d = geometryDivisor;
         float localX = (vertex.x() / d) - anchor.offsetX();
         float localY = (vertex.y() / d) - anchor.offsetY();
         float localZ = ((vertex.z() / d) * 0.75f) - anchor.offsetZ();
 
-        Vec3 rotated = rotateY(
-                rotateX(
-                        rotateZ(new Vec3(localX, localY, localZ), -box.getPsi()),
-                        box.getTheta()),
-                -box.getPhi());
+        Vec3 rotated;
+        if (box.getType() == TrackBoxObjectType.TYPE_NO_COLLIDE_FACING && camera != null) {
+            float billboardPsi = (float) Math.atan2(
+                    camera.position().x() - box.getPosition()[0],
+                    camera.position().y() - box.getPosition()[1]);
+            rotated = rotateZ(new Vec3(localX, localY, localZ), -billboardPsi);
+        } else {
+            rotated = rotateY(
+                    rotateX(
+                            rotateZ(new Vec3(localX, localY, localZ), -box.getPsi()),
+                            box.getTheta()),
+                    -box.getPhi());
+        }
 
         float worldZ;
         if (trackOrigin == TrackOrigin.HELLBENDER) {
@@ -786,7 +805,8 @@ final class SoftwareModelRenderer {
             TrackTexture texture,
             int[] palette,
             float brightness,
-            boolean repeating) {
+            boolean repeating,
+            boolean transparentPaletteIndexZero) {
         ProjectedVertex a = camera.project(worldA);
         ProjectedVertex b = camera.project(worldB);
         ProjectedVertex c = camera.project(worldC);
@@ -807,7 +827,8 @@ final class SoftwareModelRenderer {
                 texture,
                 palette,
                 brightness,
-                repeating);
+                repeating,
+                transparentPaletteIndexZero);
     }
 
     private void drawWorldLine(

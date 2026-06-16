@@ -603,7 +603,8 @@ final class SoftwareGroundBoxRenderer {
                 texture,
                 palette,
                 brightness,
-                repeating);
+                repeating,
+                false);
     }
 
     private int shadeFace(int baseColor, Vec3 a, Vec3 b, Vec3 c) {

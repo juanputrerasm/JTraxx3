@@ -10,8 +10,8 @@ public record ViewportColors(
 
     public static ViewportColors defaults() {
         return new ViewportColors(
-                0xFF24384D,
-                0xFF62708A,
+                0xFFBCD6E7,
+                0xFFBCD6E7,
                 0xA0FFFFFF,
                 0xFF00CC44,
                 0xFFFFFFFF,
