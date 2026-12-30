@@ -2,13 +2,12 @@ package com.mtm2.jtraxx.io.def;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
-import com.mtm2.jtraxx.io.bin.TrackModelBinDecoder;
 import com.mtm2.jtraxx.io.pod.PodArchiveGroup;
 import com.mtm2.jtraxx.io.pod.PodArchiveReader;
 import com.mtm2.jtraxx.io.pod.PodArchiveWriter;
+import com.mtm2.jtraxx.io.podtrack.PodModelAssetLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
@@ -44,7 +43,7 @@ class TvDefLoaderTest {
         TrackDocument document = new TrackDocument();
         document.setTrackOrigin(TrackOrigin.HELLBENDER);
         PodArchiveGroup group = PodArchiveGroup.single(new PodArchiveReader().read(pod));
-        TvDefLoader.loadObjects(document, group, "TEST.DEF", new TrackModelBinDecoder(), LoadProgressListener.NONE);
+        TvDefLoader.loadObjects(document, group, "TEST.DEF", new PodModelAssetLoader());
 
         assertEquals(2, document.getBoxes().size());
         assertEquals("A.BIN", document.getBoxes().get(0).getModelName());

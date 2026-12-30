@@ -5,6 +5,8 @@ public final class TrackCourseSegment {
     private int[] end = new int[3];
     private int speedLimit;
     private int trackWidth;
+    /** Two words Traxx stores and never uses; kept so that a TXX saves back unchanged. */
+    private int[] spare = new int[2];
 
     public int[] getStart() {
         return start;
@@ -37,6 +39,12 @@ public final class TrackCourseSegment {
     public void setTrackWidth(int trackWidth) {
         this.trackWidth = trackWidth;
     }
+
+    public int[] getSpare() {
+        return spare;
+    }
+
+    public void setSpare(int[] spare) {
+        this.spare = spare;
+    }
 }
-
-

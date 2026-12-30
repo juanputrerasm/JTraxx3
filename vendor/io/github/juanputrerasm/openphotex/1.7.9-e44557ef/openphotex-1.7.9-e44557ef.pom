@@ -1,0 +1,7 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.juanputrerasm</groupId>
+  <artifactId>openphotex</artifactId>
+  <version>1.7.9-e44557ef</version>
+  <licenses><license><name>Apache-2.0</name></license></licenses>
+</project>

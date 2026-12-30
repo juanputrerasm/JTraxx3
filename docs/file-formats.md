@@ -68,4 +68,4 @@ Package layout for format I/O: `src/main/java/com/mtm2/jtraxx/io/{pod,podtrack,s
 | TV-family `.lvl` tracks (Hellbender, Terminal Velocity, Fury3) | View-only |
 | CART Precision Racing (`.trk`/`.ttx` layer) | View-only |
 
-See also: `README.md`, `docs/traxx-jtraxx3-gap-analysis.md`, `docs/cpr-pod-reverse-engineering.md`, `docs/hellbender-def-object-placement.md`.
+See also: `README.md`, `docs/PARITY.md`, `docs/cpr-pod-reverse-engineering.md`, `docs/hellbender-def-object-placement.md`.

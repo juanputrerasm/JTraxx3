@@ -48,7 +48,9 @@ public final class ClipboardService {
         copy.setLower(source.getLower());
         copy.setUpper(source.getUpper());
         copy.setFaceTexture(source.getFaceTexture() != null ? source.getFaceTexture().clone() : new int[6]);
-        new GroundBoxEditService().updateDerivedFields(copy);
+        copy.setMidX(source.getMidX());
+        copy.setMidY(source.getMidY());
+        copy.setMidZ(source.getMidZ());
         return copy;
     }
 }

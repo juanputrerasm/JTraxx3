@@ -1,322 +1,372 @@
 package com.mtm2.jtraxx.ui.dialog;
 
-import com.mtm2.jtraxx.domain.track.StockAssetNames;
+import static com.mtm2.jtraxx.domain.track.TrackBoxObjectType.TYPE_CHECKPOINT;
+import static com.mtm2.jtraxx.domain.track.TrackBoxObjectType.TYPE_CRUSH;
+import static com.mtm2.jtraxx.domain.track.TrackBoxObjectType.TYPE_RAMP;
+
 import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
+import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.editor.ObjectEditService;
+import com.mtm2.jtraxx.editor.SoundService;
+import com.mtm2.jtraxx.io.stock.StockAssets;
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Frame;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
-import java.util.Objects;
-import java.util.function.Supplier;
+import java.awt.GridLayout;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
 
+/**
+ * Everything about one object. Size, height and angles show in the view while they change; the rest is applied by OK.
+ */
 public final class ObjectPropertiesDialog extends JDialog {
+    private static final int TYPE_MOVING = 10;
+    private static final double WHOLE_STEP = 256;
+
+    private final TrackDocument document;
     private final TrackBox box;
-    private final TrackBox original;
-    private final Supplier<String> modelPicker;
-    private boolean applied;
+    private final ObjectEditService service;
+    private final Path soundFolder;
+    private final Runnable preview;
 
-    private final JComboBox<String> typeCombo = new JComboBox<>(TrackBoxObjectType.comboLabels());
-    private final JTextField modelField = new JTextField();
-    private final JSpinner xSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 16384, 1));
-    private final JSpinner ySpinner = new JSpinner(new SpinnerNumberModel(0, 0, 16384, 1));
-    private final JSpinner zSpinner = new JSpinner(new SpinnerNumberModel(0, -4096, 8192, 1));
-    private final JSpinner massSpinner = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 999999.0, 1.0));
-    private final JSpinner aboveGroundSpinner = new JSpinner(new SpinnerNumberModel(0.0, -9999.0, 9999.0, 0.1));
-    private final JSpinner orientationSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
-    private final JSpinner thetaSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
-    private final JSpinner phiSpinner = new JSpinner(new SpinnerNumberModel(0.0, -360.0, 360.0, 1.0));
-    private final JComboBox<String> continuousSoundCombo = new JComboBox<>(buildSoundItems(StockAssetNames.SOUNDS_CONTINUOUS));
-    private final JComboBox<String> impactSoundCombo = new JComboBox<>(buildSoundItems(StockAssetNames.SOUNDS_DISCRETE));
-    private final JRadioButton sparseRadio = new JRadioButton("Sparse");
-    private final JRadioButton normalRadio = new JRadioButton("Normal");
-    private final JRadioButton complexRadio = new JRadioButton("Complex");
+    private final JComboBox<String> type = new JComboBox<>(TrackBoxObjectType.comboLabels());
+    private final JSpinner sequence;
+    private final JSpinner speedX;
+    private final JSpinner speedY;
+    private final JSpinner width;
+    private final JSpinner length;
+    private final JSpinner height;
+    private final JSpinner mass;
+    private final JSpinner aboveGround;
+    private final JSpinner heading;
+    private final JSpinner elevation;
+    private final JSpinner tilt;
+    private final JSpinner[] crushOffset = new JSpinner[3];
+    private final JTextField crushName;
+    private final JRadioButton[] levels = {
+        new JRadioButton("Sparse"), new JRadioButton("Normal"), new JRadioButton("Complex"),
+    };
+    private final SoundField continuous = new SoundField(true);
+    private final SoundField impact = new SoundField(false);
+    /** Changes to the object that Cancel takes back. */
+    private final Runnable restore;
+    private boolean accepted;
 
-    public ObjectPropertiesDialog(Frame owner, TrackBox box) {
-        this(owner, box, null);
-    }
-
-    public ObjectPropertiesDialog(Frame owner, TrackBox box, Supplier<String> modelPicker) {
+    /** @param preview redraws the view */
+    public ObjectPropertiesDialog(Frame owner, TrackDocument document, TrackBox box, ObjectEditService service,
+            Path soundFolder, Runnable preview) {
         super(owner, "Object Properties", true);
+        this.document = document;
         this.box = box;
-        this.original = copyBox(box);
-        this.modelPicker = modelPicker;
-        buildUi();
-        loadFromBox();
-        pack();
-        setResizable(false);
-        setLocationRelativeTo(owner);
+        this.service = service;
+        this.soundFolder = soundFolder;
+        this.preview = preview;
+        this.restore = restorer(box);
+
+        type.setSelectedIndex(TrackBoxObjectType.storedTypeToComboIndex(box.getType()));
+        type.setMaximumRowCount(type.getItemCount());
+        sequence = whole(Math.max(0, box.getCheckpointSequence()), 0, 999);
+        speedX = whole((int) box.getBvel()[0], -99999, 99999);
+        speedY = whole((int) box.getBvel()[1], -99999, 99999);
+        width = whole(box.getWidth(), 0, 99999);
+        length = whole(box.getLength(), 0, 99999);
+        height = whole(box.getHeight(), 0, 99999);
+        mass = number((int) box.getMass(), -9_999_999, 9_999_999, 10, "0");
+        aboveGround = number((256 * box.getHeightAboveGround() + box.getzFraction()) / WHOLE_STEP, -9999, 500, 0.1,
+                "0.0#####");
+        heading = angle(box.getPsi());
+        elevation = angle(box.getPhi());
+        tilt = angle(box.getTheta());
+        float[] crush = {box.getCrushX(), box.getCrushY(), box.getCrushZ()};
+        for (int i = 0; i < 3; i++) {
+            crushOffset[i] = number(crush[i], -99999, 99999, 1, "0.0#####");
+        }
+        crushName = readOnly(box.getCrushName() == null ? "none" : box.getCrushName());
+        ButtonGroup group = new ButtonGroup();
+        for (JRadioButton level : levels) {
+            group.add(level);
+        }
+        levels[Math.max(0, Math.min(2, box.getPriority()))].setSelected(true);
+        continuous.show(box.getSoundContinuous());
+        impact.show(box.getSoundImpact());
+
+        JButton reset = DialogParts.button("Reset", "No mass or turn, standing on the ground", this::reset);
+        DialogParts.finish(this, content(), this::accept, true, reset);
+        type.addActionListener(event -> enableForType());
+        enableForType();
+        for (JSpinner spinner : List.of(width, length, height)) {
+            spinner.addChangeListener(event -> {
+                box.setWidth(whole(width));
+                box.setLength(whole(length));
+                box.setHeight(whole(height));
+                preview.run();
+            });
+        }
+        aboveGround.addChangeListener(event -> {
+            service.setHeightAboveGround(document.getTerrain(), box, (int) (value(aboveGround) * WHOLE_STEP));
+            preview.run();
+        });
+        heading.addChangeListener(event -> {
+            box.setPsi(radians(heading));
+            preview.run();
+        });
+        elevation.addChangeListener(event -> {
+            box.setPhi(radians(elevation));
+            preview.run();
+        });
+        tilt.addChangeListener(event -> {
+            box.setTheta(radians(tilt));
+            preview.run();
+        });
     }
 
+    /** @return whether the object was changed; when not, it is as it was before */
     public boolean showDialog() {
         setVisible(true);
-        return applied;
-    }
-
-    private void buildUi() {
-        JPanel content = new JPanel(new BorderLayout(8, 8));
-        content.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        content.add(buildForm(), BorderLayout.CENTER);
-        content.add(buildButtons(), BorderLayout.EAST);
-        setContentPane(content);
-    }
-
-    private JPanel buildForm() {
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(2, 2, 2, 2);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 1.0;
-
-        addRow(form, gbc, 0, "Type", typeCombo, "vx", new JTextField("0", 3), "vy", new JTextField("0", 3));
-        JPanel modelRow = new JPanel(new BorderLayout(2, 0));
-        modelRow.add(modelField, BorderLayout.CENTER);
-        if (modelPicker != null) {
-            JButton browse = new JButton("...");
-            browse.setMargin(new Insets(0, 4, 0, 4));
-            browse.addActionListener(e -> {
-                String name = modelPicker.get();
-                if (name != null) {
-                    modelField.setText(name);
-                }
-            });
-            modelRow.add(browse, BorderLayout.EAST);
+        if (!accepted) {
+            restore.run();
+            preview.run();
         }
-        addRow(form, gbc, 1, "Model", modelRow, "X", xSpinner, "Y", ySpinner);
+        return accepted;
+    }
 
-        JPanel settings = new JPanel(new GridBagLayout());
-        settings.setBorder(BorderFactory.createTitledBorder("Settings"));
-        GridBagConstraints sg = new GridBagConstraints();
-        sg.insets = new Insets(2, 2, 2, 2);
-        sg.fill = GridBagConstraints.HORIZONTAL;
-        sg.weightx = 1.0;
-        addRow(settings, sg, 0, "Mass (Lbs)", massSpinner);
-        addRow(settings, sg, 1, "Above ground", aboveGroundSpinner);
-        addRow(settings, sg, 2, "Orientation", orientationSpinner);
-        addRow(settings, sg, 3, "X", thetaSpinner, "Y", phiSpinner);
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        gbc.gridwidth = 6;
-        form.add(settings, gbc);
+    private Component content() {
+        DialogParts.Form top = new DialogParts.Form(null);
+        top.row("Type", type, "vx", speedX, "vy", speedY);
+        Component what = box.getModelName() == null || box.getModelName().isBlank()
+                ? DialogParts.line(width, new javax.swing.JLabel("x"), length, new javax.swing.JLabel("x"), height)
+                : readOnly(box.getModelName());
+        top.row(what instanceof JTextField ? "Model" : "Size", what,
+                "X", readOnly(Integer.toString(box.getPosition()[0])), "Y",
+                readOnly(Integer.toString(box.getPosition()[1])));
 
-        JPanel sounds = new JPanel(new GridBagLayout());
-        sounds.setBorder(BorderFactory.createTitledBorder("Sounds"));
-        GridBagConstraints soundGbc = new GridBagConstraints();
-        soundGbc.insets = new Insets(2, 2, 2, 2);
-        soundGbc.fill = GridBagConstraints.HORIZONTAL;
-        soundGbc.weightx = 1.0;
-        addRow(sounds, soundGbc, 0, "Cont.", continuousSoundCombo);
-        addRow(sounds, soundGbc, 1, "Impact", impactSoundCombo);
-        gbc.gridx = 0;
-        gbc.gridy = 3;
-        gbc.gridwidth = 4;
-        form.add(sounds, gbc);
+        DialogParts.Form settings = new DialogParts.Form("Settings");
+        settings.row("Mass (Lbs)", mass, "Above ground", aboveGround);
+        settings.row("Orientation°", heading, "Elevation°", elevation, "Tilt°", tilt);
 
-        JPanel level = new JPanel(new GridBagLayout());
+        DialogParts.Form sounds = new DialogParts.Form("Sounds");
+        sounds.row("Cont.", continuous.panel());
+        sounds.row("Impact", impact.panel());
+        JPanel level = new JPanel(new GridLayout(0, 1));
         level.setBorder(BorderFactory.createTitledBorder("Level"));
-        ButtonGroup levels = new ButtonGroup();
-        levels.add(sparseRadio);
-        levels.add(normalRadio);
-        levels.add(complexRadio);
-        GridBagConstraints lg = new GridBagConstraints();
-        lg.gridx = 0;
-        lg.anchor = GridBagConstraints.WEST;
-        level.add(sparseRadio, lg);
-        lg.gridy = 1;
-        level.add(normalRadio, lg);
-        lg.gridy = 2;
-        level.add(complexRadio, lg);
-        gbc.gridx = 4;
-        gbc.gridy = 3;
-        gbc.gridwidth = 2;
-        form.add(level, gbc);
-
-        return form;
-    }
-
-    private JPanel buildButtons() {
-        JPanel buttons = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(0, 0, 6, 0);
-        JButton ok = new JButton("OK");
-        ok.addActionListener(event -> {
-            applyToBox();
-            applied = true;
-            dispose();
-        });
-        buttons.add(ok, gbc);
-        gbc.gridy = 1;
-        JButton cancel = new JButton("Cancel");
-        cancel.addActionListener(event -> dispose());
-        buttons.add(cancel, gbc);
-        gbc.gridy = 2;
-        JButton reset = new JButton("Reset");
-        reset.addActionListener(event -> {
-            copyInto(original, box);
-            loadFromBox();
-        });
-        buttons.add(reset, gbc);
-        return buttons;
-    }
-
-    private void loadFromBox() {
-        int comboIdx = TrackBoxObjectType.storedTypeToComboIndex(box.getType());
-        typeCombo.setSelectedIndex(Math.max(0, Math.min(typeCombo.getItemCount() - 1, comboIdx)));
-        modelField.setText(Objects.toString(box.getModelName(), ""));
-        int[] position = box.getPosition();
-        xSpinner.setValue(position.length > 0 ? position[0] : 0);
-        ySpinner.setValue(position.length > 1 ? position[1] : 0);
-        zSpinner.setValue(position.length > 2 ? position[2] : 0);
-        massSpinner.setValue((double) box.getMass());
-        aboveGroundSpinner.setValue(box.getHeightAboveGround() / 64.0);
-        orientationSpinner.setValue((double) box.getPsi());
-        thetaSpinner.setValue((double) box.getTheta());
-        phiSpinner.setValue((double) box.getPhi());
-        continuousSoundCombo.setSelectedItem(soundToItem(box.getSoundContinuous()));
-        impactSoundCombo.setSelectedItem(soundToItem(box.getSoundImpact()));
-        if (box.getPriority() <= 0) {
-            sparseRadio.setSelected(true);
-        } else if (box.getPriority() == 1) {
-            normalRadio.setSelected(true);
-        } else {
-            complexRadio.setSelected(true);
+        for (JRadioButton button : levels) {
+            level.add(button);
         }
+        JPanel middle = new JPanel(new BorderLayout(6, 0));
+        middle.add(sounds, BorderLayout.CENTER);
+        middle.add(level, BorderLayout.EAST);
+
+        DialogParts.Form special = new DialogParts.Form("Checkpoint and top-crush");
+        special.row("Sequence", sequence, "Cab offset", crushOffset[0], crushOffset[1], crushOffset[2], crushName);
+
+        JPanel all = new JPanel();
+        all.setLayout(new javax.swing.BoxLayout(all, javax.swing.BoxLayout.Y_AXIS));
+        for (JComponent part : List.of(top, settings, middle, special)) {
+            all.add(part);
+        }
+        return all;
     }
 
-    private void applyToBox() {
-        box.setType(TrackBoxObjectType.comboIndexToStoredType(typeCombo.getSelectedIndex()));
-        box.setModelName(blankToNull(modelField.getText()));
-        box.setPosition(new int[] {
-            ((Number) xSpinner.getValue()).intValue(),
-            ((Number) ySpinner.getValue()).intValue(),
-            ((Number) zSpinner.getValue()).intValue()
-        });
-        box.setMass(((Number) massSpinner.getValue()).floatValue());
-        box.setHeightAboveGround((int) Math.round(((Number) aboveGroundSpinner.getValue()).doubleValue() * 64.0));
-        box.setPsi(((Number) orientationSpinner.getValue()).floatValue());
-        box.setTheta(((Number) thetaSpinner.getValue()).floatValue());
-        box.setPhi(((Number) phiSpinner.getValue()).floatValue());
-        box.setSoundContinuous(itemToSound((String) continuousSoundCombo.getSelectedItem()));
-        box.setSoundImpact(itemToSound((String) impactSoundCombo.getSelectedItem()));
-        box.setPriority(complexRadio.isSelected() ? 2 : normalRadio.isSelected() ? 1 : 0);
+    private int chosenType() {
+        return TrackBoxObjectType.comboIndexToStoredType(type.getSelectedIndex());
     }
 
-    private static void addRow(JPanel panel, GridBagConstraints gbc, int row, String label, java.awt.Component component) {
-        gbc.gridy = row;
-        gbc.gridwidth = 1;
-        gbc.gridx = 0;
-        gbc.weightx = 0.0;
-        panel.add(new JLabel(label), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(component, gbc);
+    private void enableForType() {
+        int now = chosenType();
+        boolean plain = now != TYPE_RAMP && now != TYPE_CRUSH;
+        sequence.setEnabled(now == TYPE_CHECKPOINT);
+        speedX.setEnabled(now == TYPE_MOVING);
+        speedY.setEnabled(now == TYPE_MOVING);
+        if (!plain) {
+            levels[0].setSelected(true);
+        }
+        for (JRadioButton level : levels) {
+            level.setEnabled(plain);
+        }
+        continuous.setEnabled(plain);
+        impact.setEnabled(plain);
+        for (JSpinner offset : crushOffset) {
+            offset.setEnabled(now == TYPE_CRUSH);
+        }
+        crushName.setEnabled(now == TYPE_CRUSH);
     }
 
-    private static void addRow(
-            JPanel panel,
-            GridBagConstraints gbc,
-            int row,
-            String labelA,
-            java.awt.Component componentA,
-            String labelB,
-            java.awt.Component componentB) {
-        addRow(panel, gbc, row, labelA, componentA);
-        gbc.gridx = 2;
-        gbc.weightx = 0.0;
-        panel.add(new JLabel(labelB), gbc);
-        gbc.gridx = 3;
-        gbc.weightx = 1.0;
-        panel.add(componentB, gbc);
+    private void reset() {
+        mass.setValue(0.0);
+        heading.setValue(0.0);
+        elevation.setValue(0.0);
+        tilt.setValue(0.0);
+        TrackModel model = document.getModels().stream()
+                .filter(candidate -> TrackDocument.modelBasenameKey(candidate.getName())
+                        .equals(TrackDocument.modelBasenameKey(box.getModelName())))
+                .findFirst().orElse(null);
+        aboveGround.setValue(model == null ? 0.0 : -model.getBaseZ() / WHOLE_STEP);
     }
 
-    private static void addRow(
-            JPanel panel,
-            GridBagConstraints gbc,
-            int row,
-            String labelA,
-            java.awt.Component componentA,
-            String labelB,
-            java.awt.Component componentB,
-            String labelC,
-            java.awt.Component componentC) {
-        addRow(panel, gbc, row, labelA, componentA, labelB, componentB);
-        gbc.gridx = 4;
-        gbc.weightx = 0.0;
-        panel.add(new JLabel(labelC), gbc);
-        gbc.gridx = 5;
-        gbc.weightx = 1.0;
-        panel.add(componentC, gbc);
+    private void accept() {
+        accepted = true;
+        List<String> refusals = new ArrayList<>();
+        int before = box.getType();
+        int numberBefore = box.getCheckpointSequence();
+        refusals.add(service.setType(document, box, chosenType()));
+        box.setBvel(new float[] {whole(speedX), whole(speedY), box.getBvel().length > 2 ? box.getBvel()[2] : 0});
+        if (whole(mass) != (int) box.getMass()) {
+            box.setMass(whole(mass));
+        }
+        for (int i = 0; i < levels.length; i++) {
+            if (levels[i].isSelected()) {
+                box.setPriority(i);
+            }
+        }
+        box.setCrushX((float) value(crushOffset[0]));
+        box.setCrushY((float) value(crushOffset[1]));
+        box.setCrushZ((float) value(crushOffset[2]));
+        refusals.add(continuous.apply());
+        refusals.add(impact.apply());
+        if (box.getType() == TYPE_CHECKPOINT && (before != TYPE_CHECKPOINT || whole(sequence) != numberBefore)) {
+            service.setCheckpointNumber(document, box, whole(sequence));
+        }
+        refusals.removeIf(java.util.Objects::isNull);
+        if (!refusals.isEmpty()) {
+            DialogParts.complain(this, getTitle(), String.join("\n\n", refusals));
+        }
+        dispose();
     }
 
-    private static TrackBox copyBox(TrackBox source) {
-        TrackBox copy = new TrackBox();
-        copyInto(source, copy);
-        return copy;
+    private static Runnable restorer(TrackBox box) {
+        int[] position = box.getPosition().clone();
+        int above = box.getHeightAboveGround();
+        short fraction = box.getzFraction();
+        float psi = box.getPsi();
+        float phi = box.getPhi();
+        float theta = box.getTheta();
+        int width = box.getWidth();
+        int length = box.getLength();
+        int height = box.getHeight();
+        return () -> {
+            box.setPosition(position);
+            box.setHeightAboveGround(above);
+            box.setzFraction(fraction);
+            box.setPsi(psi);
+            box.setPhi(phi);
+            box.setTheta(theta);
+            box.setWidth(width);
+            box.setLength(length);
+            box.setHeight(height);
+        };
     }
 
-    private static void copyInto(TrackBox source, TrackBox target) {
-        target.setPosition(source.getPosition() != null ? source.getPosition().clone() : new int[3]);
-        target.setTheta(source.getTheta());
-        target.setPhi(source.getPhi());
-        target.setPsi(source.getPsi());
-        target.setLength(source.getLength());
-        target.setWidth(source.getWidth());
-        target.setHeight(source.getHeight());
-        target.setMass(source.getMass());
-        target.setBvel(source.getBvel() != null ? source.getBvel().clone() : new float[3]);
-        target.setP(source.getP());
-        target.setQ(source.getQ());
-        target.setR(source.getR());
-        target.setType(source.getType());
-        target.setFlags(source.getFlags());
-        target.setPriority(source.getPriority());
-        target.setSoundContinuous(source.getSoundContinuous());
-        target.setSoundImpact(source.getSoundImpact());
-        target.setCheckpointSequence(source.getCheckpointSequence());
-        target.setHeightAboveGround(source.getHeightAboveGround());
-        target.setzFraction(source.getzFraction());
-        target.setCrushX(source.getCrushX());
-        target.setCrushY(source.getCrushY());
-        target.setCrushZ(source.getCrushZ());
-        target.setModelName(source.getModelName());
-        target.setCrushName(source.getCrushName());
+    private static JTextField readOnly(String text) {
+        JTextField field = new JTextField(text, 7);
+        field.setEditable(false);
+        return field;
     }
 
-    private static String[] buildSoundItems(String[] names) {
-        String[] items = new String[names.length + 1];
-        items[0] = "None";
-        System.arraycopy(names, 0, items, 1, names.length);
-        return items;
+    private static JSpinner angle(float radians) {
+        double degrees = Math.toDegrees(radians) % 360;
+        return number(Math.round((degrees < 0 ? degrees + 360 : degrees) * 1e5) / 1e5, 0, 360, 0.01, "0.0#####");
     }
 
-    private static String soundToItem(String soundName) {
-        return (soundName == null || soundName.isBlank() || "NULL".equalsIgnoreCase(soundName)) ? "None" : soundName;
+    private static JSpinner whole(int value, int least, int most) {
+        return number(value, least, most, 1, "0");
     }
 
-    private static String itemToSound(String item) {
-        return (item == null || "None".equals(item)) ? null : item;
+    private static JSpinner number(double value, double least, double most, double step, String format) {
+        JSpinner spinner = new JSpinner(new SpinnerNumberModel(
+                value, Math.min(least, value), Math.max(most, value), step));
+        JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, format);
+        editor.getTextField().setColumns(5);
+        spinner.setEditor(editor);
+        spinner.setMinimumSize(new Dimension(60, spinner.getPreferredSize().height));
+        return spinner;
     }
 
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
+    private static double value(JSpinner spinner) {
+        return ((Number) spinner.getValue()).doubleValue();
+    }
+
+    private static int whole(JSpinner spinner) {
+        return ((Number) spinner.getValue()).intValue();
+    }
+
+    private static float radians(JSpinner spinner) {
+        return (float) Math.toRadians(value(spinner));
+    }
+
+    /** A sound's name with a button for the game's sounds and one for a file. */
+    private final class SoundField {
+        private final boolean loops;
+        private final JTextField name = readOnly("");
+        private final JButton stock;
+        private final JButton file;
+        private byte[] wave;
+        private boolean changed;
+
+        SoundField(boolean loops) {
+            this.loops = loops;
+            stock = DialogParts.button("#", "Choose a sound of the game", this::chooseStock);
+            file = DialogParts.button("...", "Load a WAV file", this::chooseFile);
+        }
+
+        JPanel panel() {
+            return DialogParts.line(name, stock, file);
+        }
+
+        void setEnabled(boolean enabled) {
+            stock.setEnabled(enabled);
+            file.setEnabled(enabled);
+        }
+
+        void show(String sound) {
+            name.setText(SoundService.title(sound));
+        }
+
+        private void chooseStock() {
+            List<String[]> rows = (loops ? StockAssets.continuousSounds() : StockAssets.impactSounds()).stream()
+                    .map(sound -> new String[] {sound.name(), sound.description()}).toList();
+            String chosen =
+                    new StockListDialog(ObjectPropertiesDialog.this, "Stock Sounds", rows, name.getText()).choose();
+            if (chosen != null) {
+                show(chosen);
+                wave = null;
+                changed = true;
+            }
+        }
+
+        private void chooseFile() {
+            Path path = DialogParts.open(ObjectPropertiesDialog.this, soundFolder,
+                    loops ? "Select Continuous Sound WAV" : "Select Impact Sound WAV", "WAV files (*.wav)", "wav");
+            if (path == null) {
+                return;
+            }
+            try {
+                wave = Files.readAllBytes(path);
+                show(path.getFileName().toString());
+                changed = true;
+            } catch (IOException e) {
+                DialogParts.complain(ObjectPropertiesDialog.this, "Sound", "Cannot read " + path + ":\n" + e.getMessage());
+            }
+        }
+
+        String apply() {
+            return changed ? SoundService.assign(document, box, loops, name.getText(), wave) : null;
+        }
     }
 }
-
-
-
-
-

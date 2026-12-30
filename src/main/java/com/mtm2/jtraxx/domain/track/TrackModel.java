@@ -29,6 +29,7 @@ public final class TrackModel {
     private VertexBounds rawVertexBounds;
     private String animatedTexturesSpec;
     private final List<String> animatedTextureNames = new ArrayList<>();
+    private final List<String> frameModelNames = new ArrayList<>();
     private final List<TrackModelVertex> vertices = new ArrayList<>();
     private final List<TrackModelPolygon> polygons = new ArrayList<>();
     private boolean backdrop;
@@ -109,6 +110,11 @@ public final class TrackModel {
 
     public List<String> getAnimatedTextureNames() {
         return animatedTextureNames;
+    }
+
+    /** The models an animated {@code .BIN} shows in turn, upper case; empty for the others. */
+    public List<String> getFrameModelNames() {
+        return frameModelNames;
     }
 
     public List<TrackModelVertex> getVertices() {

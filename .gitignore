@@ -738,3 +738,13 @@ FodyWeavers.xsd
 # Additional files built by Visual Studio
 
 # End of https://www.toptal.com/developers/gitignore/api/java,visualstudiocode,eclipse,maven,windows,macos,linux,c++,visualstudio,intellij
+
+### Project ###
+# generated analysis
+/graphify-out/
+
+# OpenPhotex for Java, which the build needs.
+!vendor/**/*.jar
+
+# Source packages named bin are not build output.
+!/src/**/bin/

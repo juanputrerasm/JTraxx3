@@ -1,199 +1,217 @@
 package com.mtm2.jtraxx.editor;
 
 import com.mtm2.jtraxx.domain.track.TrackTerrain;
+import java.util.Random;
 
 /**
- * Terrain edit helpers that are independent of Swing controls.
+ * The terrain tools, with Traxx's formulas (MakeEditGrid and ApplyEditGrid in TraxxViewEdit.cpp).
+ *
+ * <p>The maths is single precision, and rounding adds 0.499 and cuts, both as in Traxx: the heights come out equal.
  */
 public final class TerrainEditService {
+    /** A turned brush grows, but never past this many points a side. */
+    public static final int MAX_BRUSH_SIDE = 39;
 
-    /**
-     * Ensures {@link TrackTerrain#getRawData()} is large enough for the grid; when expanded, runs
-     * {@link TrackTerrain#applyBlobInference(TrackTerrain, byte[], byte[])} with current CLR/LTE.
-     */
-    public byte[] ensureRawTerrain(TrackTerrain terrain, int gridCells) {
-        int cells = gridCells * gridCells;
-        int bpc = terrain.getRawBytesPerCell();
-        int need = cells * bpc;
-        byte[] raw = terrain.getRawData();
-        if (raw == null || raw.length < need) {
-            raw = new byte[need];
-            terrain.setRawData(raw);
-            TrackTerrain.applyBlobInference(terrain, terrain.getClrData(), terrain.getLteData());
-        }
-        return raw;
+    private static final int BELL_LENGTH = 400;
+    private static final float[] CURVE_POWER = {0.2f, 0.5f, 0.75f, 1f, 1.4f, 2f, 3f};
+    private static final int NO_CURVE = 3;
+
+    private final Random random;
+
+    public TerrainEditService() {
+        this(new Random());
     }
 
+    TerrainEditService(Random random) {
+        this.random = random;
+    }
+
+    /** Heights copied from the map; a point beyond its edge holds -1. */
+    public record HeightBlock(int width, int height, int[] values) {
+    }
+
+    /**
+     * The height change at each point of a brush.
+     *
+     * @param orientation eighths of a turn, 0 to 7
+     * @param curvature 0 to 6; 3 leaves the shape as it is
+     */
     public TerrainEditBrushGrid buildBrushGrid(
-            TerrainBrushTool tool,
-            int sourceWidth,
-            int sourceHeight,
-            int orientationSliderValue,
-            int curvatureSliderValue,
-            int altitude) {
+            TerrainBrushTool tool, int sourceWidth, int sourceHeight, int orientation, int curvature, int amplitude) {
         if (tool == TerrainBrushTool.SINGLE) {
-            return new TerrainEditBrushGrid(1, 1, new int[] { altitude });
+            return new TerrainEditBrushGrid(1, 1, new int[] {amplitude});
         }
-        double arg = Math.PI * orientationSliderValue / 4.0;
-        double sinArg = 10.0 * Math.sin(arg);
-        double cosArg = 10.0 * Math.cos(arg);
-        int width = Math.min(24, (int) ((Math.abs(cosArg * sourceWidth) + Math.abs(sinArg * sourceHeight)) / 10.0));
-        int height = Math.min(24, (int) ((Math.abs(sinArg * sourceWidth) + Math.abs(cosArg * sourceHeight)) / 10.0));
-        width = Math.max(1, width);
-        height = Math.max(1, height);
+        double angle = 3.141592654 * orientation / 4.0;
+        float sin = 10f * (float) Math.sin(angle);
+        float cos = 10f * (float) Math.cos(angle);
+        int width = side(Math.abs(cos * sourceWidth) + Math.abs(sin * sourceHeight));
+        int height = side(Math.abs(sin * sourceWidth) + Math.abs(cos * sourceHeight));
+        int halfWidth = (width - 1) >> 1;
+        int halfHeight = (height - 1) >> 1;
+        int sourceHalfWidth = (sourceWidth - 1) >> 1;
+        int sourceHalfHeight = (sourceHeight - 1) >> 1;
         int[] values = new int[width * height];
-        int halfWidth = (width - 1) / 2;
-        int halfHeight = (height - 1) / 2;
-        int sourceHalfWidth = Math.max(1, (sourceWidth - 1) / 2);
-        int sourceHalfHeight = Math.max(1, (sourceHeight - 1) / 2);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                double roti = cosArg * (x - halfWidth) - sinArg * (y - halfHeight);
-                double rotj = sinArg * (x - halfWidth) + cosArg * (y - halfHeight);
-                int ii = roundLegacy(roti);
-                int jj = roundLegacy(rotj);
-                int absI = Math.abs(ii);
-                int absJ = Math.abs(jj);
-                double value = switch (tool) {
-                    case RAISE -> altitude;
-                    case HILL -> Math.signum(altitude == 0 ? 1 : altitude)
-                            * Math.sqrt(bell(altitude, absI, sourceHalfWidth, 0.09)
-                                    * bell(altitude, absJ, sourceHalfHeight, 0.09));
-                    case SLOPE -> Math.max(0.0, (0.1 * altitude * (10.0 * sourceHalfWidth + roti)) / sourceWidth);
-                    case MOUND -> bell(altitude, absI, sourceHalfWidth, 0.06);
-                    case BUMPS -> altitude * ((x * 73 + y * 151 + 41) & 255) / 255.0;
-                    case SMOOTH, PLANE, SINGLE -> 0.0;
+                int along = round(cos * (x - halfWidth) - sin * (y - halfHeight));
+                int across = round(sin * (x - halfWidth) + cos * (y - halfHeight));
+                int fromCentreX = Math.min(BELL_LENGTH - 1, Math.abs(along));
+                int fromCentreY = Math.min(BELL_LENGTH - 1, Math.abs(across));
+                float value = switch (tool) {
+                    case RAISE -> amplitude;
+                    case HILL -> (amplitude < 0 ? -1f : 1f) * (float) Math.sqrt(
+                            bell(amplitude, fromCentreX, sourceHalfWidth, -0.09f)
+                                    * bell(amplitude, fromCentreY, sourceHalfHeight, -0.09f));
+                    // Traxx holds every slope value at 0 or more, so a negative slope does nothing there.
+                    case SLOPE -> slope(amplitude, 10 * sourceHalfWidth + along, sourceWidth);
+                    case MOUND -> bell(amplitude, fromCentreX, sourceHalfWidth, -0.06f);
+                    case BUMPS -> amplitude * (float) random.nextInt(256) / 255f;
+                    case SMOOTH, PLANE, SINGLE -> 0f;
                 };
-                if (absI > 10 * (sourceHalfWidth + 1) || absJ > 10 * (sourceHalfHeight + 1)) {
-                    value = 0.0;
+                if (fromCentreX > 10 * (sourceHalfWidth + 1) || fromCentreY > 10 * (sourceHalfHeight + 1)) {
+                    value = 0f;
                 }
-                if (tool != TerrainBrushTool.RAISE && tool != TerrainBrushTool.SMOOTH && tool != TerrainBrushTool.SINGLE) {
-                    value = applyTerrainCurvature(value, altitude, curvatureSliderValue);
+                if (curvature != NO_CURVE && amplitude != 0
+                        && tool != TerrainBrushTool.RAISE && tool != TerrainBrushTool.SMOOTH) {
+                    value = amplitude * (float) Math.pow(value / amplitude, CURVE_POWER[curvature]);
                 }
-                values[x + y * width] = roundLegacy(value);
+                values[x + y * width] = round(value);
             }
         }
         return new TerrainEditBrushGrid(width, height, values);
     }
 
-    public int smoothNeighborAverageHeight(TrackTerrain terrain, int gridCells, int gridX, int gridY) {
-        if (gridX < 1 || gridX > gridCells - 2 || gridY < 1 || gridY > gridCells - 2) {
-            return terrain.sampleLegacyHeightWholeAt(clamp(gridX, 0, gridCells - 1), clamp(gridY, 0, gridCells - 1));
+    /**
+     * The height a stamp around ({@code centreX}, {@code centreY}) gives to one of its points, or -1 where it leaves
+     * the ground alone.
+     */
+    public int stampedHeight(
+            TrackTerrain terrain, TerrainBrushTool tool, TerrainEditBrushGrid brush, int amplitude,
+            int centreX, int centreY, int column, int row) {
+        int side = terrain.getGridSize();
+        int x = centreX + column - ((brush.width() - 1) >> 1);
+        int y = centreY + row - ((brush.height() - 1) >> 1);
+        if (x < 0 || y < 0 || x >= side || y >= side) {
+            return -1;
         }
-        return (terrain.sampleLegacyHeightWholeAt(gridX, gridY + 1)
-                        + terrain.sampleLegacyHeightWholeAt(gridX, gridY - 1)
-                        + terrain.sampleLegacyHeightWholeAt(gridX + 1, gridY)
-                        + terrain.sampleLegacyHeightWholeAt(gridX - 1, gridY))
-                / 4;
-    }
-
-    public int previewBrushHeight(
-            TrackTerrain terrain,
-            int gridCells,
-            TerrainBrushTool tool,
-            int gridX,
-            int gridY,
-            int editX,
-            int editY,
-            TerrainEditBrushGrid editGrid,
-            int terrainAltitude) {
-        int gMax = gridCells - 1;
-        int current = terrain.sampleLegacyHeightWholeAt(clamp(gridX, 0, gMax), clamp(gridY, 0, gMax));
-        if (tool == TerrainBrushTool.SMOOTH) {
-            return smoothNeighborAverageHeight(terrain, gridCells, gridX, gridY);
-        }
-        if (tool == TerrainBrushTool.PLANE) {
-            return clamp(terrainAltitude, 0, 255);
-        }
-        if (tool == TerrainBrushTool.SINGLE) {
-            return clamp(current + terrainAltitude, 0, 255);
-        }
-        return clamp(current + editGrid.valueAt(editX, editY), 2, 255);
-    }
-
-    public void applyBrushToTerrain(
-            TrackTerrain terrain,
-            int gridCells,
-            int pickGridX,
-            int pickGridY,
-            TerrainEditBrushGrid editGrid,
-            TerrainBrushTool tool,
-            int terrainAltitude) {
-        if (tool == TerrainBrushTool.SINGLE) {
-            return;
-        }
-        ensureRawTerrain(terrain, gridCells);
-        int halfWidth = (editGrid.width() - 1) / 2;
-        int halfHeight = (editGrid.height() - 1) / 2;
-        int gMax = gridCells - 1;
-        for (int y = 0; y < editGrid.height(); y++) {
-            int gy = pickGridY + y - halfHeight;
-            if (gy < 0 || gy > gMax) {
-                continue;
+        int now = terrain.sampleHeightByteAt(x, y);
+        return switch (tool) {
+            case SMOOTH -> {
+                boolean inside = column > 0 && row > 0 && column < brush.width() - 1 && row < brush.height() - 1
+                        && x > 0 && y > 0 && x < side - 1 && y < side - 1;
+                yield !inside ? -1 : (terrain.sampleHeightByteAt(x, y + 1) + terrain.sampleHeightByteAt(x, y - 1)
+                        + terrain.sampleHeightByteAt(x + 1, y) + terrain.sampleHeightByteAt(x - 1, y)) >> 2;
             }
-            for (int x = 0; x < editGrid.width(); x++) {
-                int gx = pickGridX + x - halfWidth;
-                if (gx < 0 || gx > gMax) {
-                    continue;
-                }
-                int cellIndex = gx + gy * gridCells;
-                int next = previewBrushHeight(terrain, gridCells, tool, gx, gy, x, y, editGrid, terrainAltitude);
-                terrain.writeHeightByte(cellIndex, next);
-            }
-        }
-    }
-
-    public void raiseAllTerrain(TrackTerrain terrain, int gridCells, int delta, boolean clip) {
-        ensureRawTerrain(terrain, gridCells);
-        int cells = gridCells * gridCells;
-        for (int i = 0; i < cells; i++) {
-            int current = terrain.sampleHeightByte(i);
-            int next = current + delta;
-            if (clip) {
-                next = clamp(next, 0, 255);
-            } else {
-                next = next & 0xFF;
-            }
-            terrain.writeHeightByte(i, next);
-        }
-    }
-
-    public void applySinglePointDelta(TrackTerrain terrain, int gridCells, int gridX, int gridY, int delta) {
-        ensureRawTerrain(terrain, gridCells);
-        int cellIndex = gridX + gridY * gridCells;
-        terrain.writeHeightByte(
-                cellIndex, clamp(terrain.sampleHeightByte(cellIndex) + delta, 0, 255));
-    }
-
-    private static double bell(int altitude, int distance, int halfSize, double scale) {
-        return altitude * Math.exp(-scale * (distance * distance) / (double) Math.max(1, halfSize * halfSize));
-    }
-
-    private static double applyTerrainCurvature(double value, int altitude, int curvatureSliderValue) {
-        if (curvatureSliderValue == 3 || altitude == 0 || value == 0.0) {
-            return value;
-        }
-        double power = switch (curvatureSliderValue) {
-            case 0 -> 0.2;
-            case 1 -> 0.5;
-            case 2 -> 0.75;
-            case 4 -> 1.4;
-            case 5 -> 2.0;
-            case 6 -> 3.0;
-            default -> 1.0;
+            case PLANE -> clamp(amplitude, 0, 255);
+            case SINGLE -> clamp(now + amplitude, 0, 255);
+            default -> clamp(now + brush.valueAt(column, row), 2, 255);
         };
-        double normalized = value / altitude;
-        if (normalized < 0.0) {
-            return value;
+    }
+
+    /** Presses the brush onto the ground. All of it is worked out from the heights before the stamp. */
+    public void stamp(
+            TrackTerrain terrain, TerrainBrushTool tool, TerrainEditBrushGrid brush, int amplitude,
+            int centreX, int centreY) {
+        int[] heights = new int[brush.width() * brush.height()];
+        for (int row = 0; row < brush.height(); row++) {
+            for (int column = 0; column < brush.width(); column++) {
+                heights[column + row * brush.width()] =
+                        stampedHeight(terrain, tool, brush, amplitude, centreX, centreY, column, row);
+            }
         }
-        return altitude * Math.pow(normalized, power);
+        paste(terrain, new HeightBlock(brush.width(), brush.height(), heights), centreX, centreY);
     }
 
-    private static int roundLegacy(double value) {
-        return value < 0.0 ? (int) (value - 0.499) : (int) (value + 0.499);
+    public HeightBlock copy(TrackTerrain terrain, int width, int height, int centreX, int centreY) {
+        int side = terrain.getGridSize();
+        int[] values = new int[width * height];
+        for (int row = 0; row < height; row++) {
+            for (int column = 0; column < width; column++) {
+                int x = centreX + column - ((width - 1) >> 1);
+                int y = centreY + row - ((height - 1) >> 1);
+                boolean onMap = x >= 0 && y >= 0 && x < side && y < side;
+                values[column + row * width] = onMap ? terrain.sampleHeightByteAt(x, y) : -1;
+            }
+        }
+        return new HeightBlock(width, height, values);
     }
 
-    private static int clamp(int v, int lo, int hi) {
-        return Math.max(lo, Math.min(hi, v));
+    public void paste(TrackTerrain terrain, HeightBlock block, int centreX, int centreY) {
+        int side = terrain.getGridSize();
+        for (int row = 0; row < block.height(); row++) {
+            for (int column = 0; column < block.width(); column++) {
+                int x = centreX + column - ((block.width() - 1) >> 1);
+                int y = centreY + row - ((block.height() - 1) >> 1);
+                int value = block.values()[column + row * block.width()];
+                if (value >= 0 && x >= 0 && y >= 0 && x < side && y < side) {
+                    terrain.writeHeightByte(x + y * side, value);
+                }
+            }
+        }
+    }
+
+    /**
+     * Moves the whole ground up or down.
+     *
+     * @param avoidClip cut the change short so that no point reaches past 0 or 255
+     */
+    public void raiseAll(TrackTerrain terrain, int change, boolean avoidClip) {
+        int cells = terrain.rawCellCount();
+        if (avoidClip) {
+            int[] range = range(terrain);
+            change = Math.max(-range[0], Math.min(255 - range[1], change));
+        }
+        for (int cell = 0; cell < cells; cell++) {
+            terrain.writeHeightByte(cell, clamp(terrain.sampleHeightByte(cell) + change, 0, 255));
+        }
+    }
+
+    /** The lowest and the highest ground. */
+    public int[] range(TrackTerrain terrain) {
+        int low = 255;
+        int high = 0;
+        for (int cell = 0; cell < terrain.rawCellCount(); cell++) {
+            int height = terrain.sampleHeightByte(cell);
+            low = Math.min(low, height);
+            high = Math.max(high, height);
+        }
+        return new int[] {low, high};
+    }
+
+    /**
+     * Takes the heights from a picture as wide and high as the map.
+     *
+     * @param pixels rows from the top of the picture, which is the north edge of the map
+     */
+    public void setHeights(TrackTerrain terrain, byte[] pixels) {
+        int side = terrain.getGridSize();
+        for (int y = 0; y < side; y++) {
+            for (int x = 0; x < side; x++) {
+                terrain.writeHeightByte(x + y * side, Byte.toUnsignedInt(pixels[x + (side - 1 - y) * side]));
+            }
+        }
+    }
+
+    private static int side(float tenths) {
+        return Math.min(MAX_BRUSH_SIDE, (int) tenths / 10);
+    }
+
+    private static float bell(int amplitude, int distance, int half, float scale) {
+        if (distance == 0) {
+            return amplitude;
+        }
+        return amplitude * (float) Math.exp(scale * (distance * distance) / (float) (half * half));
+    }
+
+    private static float slope(int amplitude, int position, int width) {
+        return Math.max(0f, 0.1f * amplitude * position / width);
+    }
+
+    private static int round(float value) {
+        return value < 0f ? (int) (value - 0.499f) : (int) (value + 0.499f);
+    }
+
+    private static int clamp(int value, int low, int high) {
+        return Math.max(low, Math.min(high, value));
     }
 }

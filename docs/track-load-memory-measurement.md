@@ -3,8 +3,8 @@
 This manual is the source of truth for diagnosing the "first track loads in
 seconds, second track loads slowly" symptom in `JTraxxApplication` /
 `JTraxxMainWindow`. The goal is to **collect evidence before changing any
-code**, so optimization work in `docs/missing-features-restoration-plan.md` and
-the Tier 1/Tier 2 plan in chat is targeted instead of speculative.
+code**, so optimization work in
+the Tier 1/Tier 2 plan is targeted instead of speculative.
 
 It assumes macOS with the JDK already on `PATH` (verified: Java 26 HotSpot,
 `jcmd`, `jmap`, `jstat` present). All commands work the same on a JDK 17
@@ -56,7 +56,7 @@ mvn -DskipTests package
 ls -la target/jtraxx-*.jar
 ```
 
-The runnable jar is `target/jtraxx-0.7.0.jar` (version may differ; adjust
+The runnable jar is `target/jtraxx-0.7.5.jar` (version may differ; adjust
 below). Use the same jar for every measurement run in this section.
 
 Create a working directory for measurement artifacts. Do **not** commit it.
@@ -75,7 +75,7 @@ gaps, same window size, no other heavy apps competing for memory.
 
 1. Close other heavy apps (browsers, IDEs, video calls).
 2. Cold-start: kill any leftover `java` process from previous runs:
-   `pkill -f jtraxx-0.7.0.jar` (safe; only matches our jar).
+   `pkill -f jtraxx-0.7.5.jar` (safe; only matches our jar).
 3. Launch JTraxx with the run command appropriate for the current
    measurement section.
 4. Wait until the main window paints "Open a POD, TXX, or SIT file to begin."
@@ -107,7 +107,7 @@ java \
   '-Xlog:gc*,gc+heap=debug,safepoint:file=measurements/gc-default.log:time,uptime,level,tags:filecount=4,filesize=20m' \
   -XX:+UnlockDiagnosticVMOptions \
   -XX:+PrintFlagsFinal \
-  -jar target/jtraxx-0.7.0.jar 2> measurements/jvm-flags.log
+  -jar target/jtraxx-0.7.5.jar 2> measurements/jvm-flags.log
 ```
 
 > **zsh note:** the single quotes around `-Xlog:gc*,…` are required. zsh
@@ -175,7 +175,7 @@ java \
   -Xms256m -Xmx2g \
   -XX:StartFlightRecording=filename=measurements/jtraxx.jfr,settings=profile,duration=180s,disk=true,maxsize=512m \
   '-Xlog:gc*:file=measurements/gc-jfr.log:time,uptime,level,tags:filecount=2,filesize=20m' \
-  -jar target/jtraxx-0.7.0.jar
+  -jar target/jtraxx-0.7.5.jar
 ```
 
 Use `settings=profile` (not `default`). The `profile` template raises method
@@ -275,7 +275,7 @@ java \
   -Xms256m -Xmx2g \
   -XX:+HeapDumpOnOutOfMemoryError \
   -XX:HeapDumpPath=measurements/ \
-  -jar target/jtraxx-0.7.0.jar
+  -jar target/jtraxx-0.7.5.jar
 ```
 
 In a second terminal find the PID:
@@ -283,7 +283,7 @@ In a second terminal find the PID:
 ```bash
 jcmd | grep jtraxx
 # example output:
-# 47812 target/jtraxx-0.7.0.jar
+# 47812 target/jtraxx-0.7.5.jar
 PID=47812
 ```
 
@@ -347,7 +347,7 @@ java \
   -Xms4g -Xmx4g \
   -XX:+UseG1GC \
   '-Xlog:gc*:file=measurements/gc-4g.log:time,uptime,level,tags:filecount=2,filesize=20m' \
-  -jar target/jtraxx-0.7.0.jar
+  -jar target/jtraxx-0.7.5.jar
 ```
 
 Compare:

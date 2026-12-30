@@ -75,21 +75,17 @@ public final class LegacyBinaryReader {
         return new String(bytes, 0, end, StandardCharsets.ISO_8859_1);
     }
 
+    /** A length byte, then that many bytes holding a C string (its NUL included). */
     public String readLengthPrefixedCString() throws IOException {
         int length = readUnsignedByte();
         if (length == 0) {
             return "";
         }
-        byte[] bytes = readBytes(length);
-        int end = bytes.length;
-        if (end > 0 && bytes[end - 1] == 0) {
-            end--;
-        }
-        return new String(bytes, 0, end, StandardCharsets.ISO_8859_1);
+        return readFixedAscii(length);
     }
 
     private void require(int length) throws IOException {
-        if (length < 0 || position + length > data.length) {
+        if (length < 0 || length > data.length - position) {
             throw new IOException("Unexpected end of legacy binary payload");
         }
     }

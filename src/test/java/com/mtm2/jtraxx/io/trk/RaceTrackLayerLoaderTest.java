@@ -3,6 +3,7 @@ package com.mtm2.jtraxx.io.trk;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.io.pod.PodArchiveGroup;
 import com.mtm2.jtraxx.io.pod.PodArchiveReader;
 import com.mtm2.jtraxx.io.pod.PodArchiveWriter;
 import java.nio.file.Path;
@@ -25,8 +26,8 @@ class RaceTrackLayerLoaderTest {
                         List.of(new PodArchiveWriter.Blob("DATA\\MTEST.TRK", trkText.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))));
 
         TrackDocument document = new TrackDocument();
-        var archive = new PodArchiveReader().read(pod);
-        new RaceTrackLayerLoader().load(document, archive, "MTEST.RAW");
+        PodArchiveGroup group = PodArchiveGroup.single(new PodArchiveReader().read(pod));
+        RaceTrackLayerLoader.load(document, group, "MTEST.RAW");
 
         assertTrue(document.getRaceTrackSurfaces().isEmpty());
     }

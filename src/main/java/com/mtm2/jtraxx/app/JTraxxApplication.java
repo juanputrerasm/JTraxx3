@@ -11,7 +11,7 @@ import com.mtm2.jtraxx.io.txp.TexturePatternFileCodec;
 import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import com.mtm2.jtraxx.render.api.RenderFrame;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
-import com.mtm2.jtraxx.render.software.SoftwareMapRenderer;
+import com.mtm2.jtraxx.render.MapRenderers;
 import com.mtm2.jtraxx.ui.TrackRaceTypeUi;
 import com.mtm2.jtraxx.ui.window.JTraxxMainWindow;
 import java.awt.image.BufferedImage;
@@ -21,7 +21,7 @@ import java.nio.file.Path;
 import javax.imageio.ImageIO;
 
 /**
- * Temporary command-line bootstrap for validating migrated import logic.
+ * Starts the editor, or runs one of the command-line tools.
  */
 public final class JTraxxApplication {
     private static final TrackDocumentLoader TRACK_LOADER = new TrackDocumentLoader();
@@ -96,7 +96,7 @@ public final class JTraxxApplication {
                     throw new IllegalArgumentException("Usage: --write-pod <source.pod|source.txx|source.sit> <output.pod>");
                 }
                 TrackDocument document = TRACK_LOADER.load(Path.of(args[1]), 0);
-                new PodTrackExporter().write(document, Path.of(args[2]));
+                new PodTrackExporter().write(document, Path.of(args[2])).forEach(System.err::println);
                 System.out.println("Wrote " + args[2]);
                 return;
             }
@@ -106,7 +106,7 @@ public final class JTraxxApplication {
 
             if (options.renderOutput() != null) {
                 ViewportDefinition viewport = createViewport(document, options);
-                RenderFrame frame = new SoftwareMapRenderer()
+                RenderFrame frame = MapRenderers.create()
                         .render(document, viewport);
                 writePng(frame, options.renderOutput());
             }
@@ -153,7 +153,7 @@ public final class JTraxxApplication {
                   --save-txx <source> <output.txx>
                                       Load a track and write a Traxx working file
                   --write-pod <source> <output.pod>
-                                      Load a track and write a POD with one embedded SIT
+                                      Load a track and write a POD for the game
                 """);
     }
 
@@ -207,7 +207,7 @@ public final class JTraxxApplication {
                 .append(", groundBoxes=")
                 .append(document.getGroundBoxes().size())
                 .append(", flightTunnels=")
-                .append(document.getFlightTunnelLinks().size())
+                .append((document.getTunnel() == null ? 0 : document.getTunnel().segments().size()))
                 .append(", raceTrackSurfaces=")
                 .append(document.getRaceTrackSurfaces().size())
                 .append(", raceTrackTextures=")
@@ -224,8 +224,8 @@ public final class JTraxxApplication {
         if (output.getParent() != null) {
             Files.createDirectories(output.getParent());
         }
-        BufferedImage image = new BufferedImage(frame.width(), frame.height(), BufferedImage.TYPE_INT_ARGB);
-        image.setRGB(0, 0, frame.width(), frame.height(), frame.argbPixels(), 0, frame.width());
+        BufferedImage image = new BufferedImage(frame.pixelWidth(), frame.pixelHeight(), BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, frame.pixelWidth(), frame.pixelHeight(), frame.argbPixels(), 0, frame.pixelWidth());
         ImageIO.write(image, "png", output.toFile());
     }
 

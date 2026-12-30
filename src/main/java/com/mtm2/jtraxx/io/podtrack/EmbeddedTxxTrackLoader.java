@@ -8,7 +8,6 @@ import com.mtm2.jtraxx.io.txx.TxxTrackReader;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -36,38 +35,15 @@ final class EmbeddedTxxTrackLoader {
             return Optional.empty();
         }
 
-        List<String> preambleLines = PodTrackChoiceCatalog.linesFromBytes(Arrays.copyOfRange(sitBytes, 0, embeddedTxxOffset));
-        TrackDocument.TrackOrigin preambleOrigin = SitTrackOriginDetector.fromSitLines(preambleLines);
-        TrackDocument.TrackOrigin magicOrigin =
-                SitTrackOriginDetector.fromEmbeddedTraxxMagic(sitBytes, embeddedTxxOffset);
-        TrackDocument.TrackOrigin resolvedOrigin = resolveEmbeddedTrackOrigin(preambleOrigin, magicOrigin);
+        TrackDocument.TrackOrigin origin = SitTrackOriginDetector.fromEmbeddedTraxxMagic(sitBytes, embeddedTxxOffset);
         TrackDocument embedded = new TxxTrackReader(progressListener)
                 .readWithReport(
                         Arrays.copyOfRange(sitBytes, embeddedTxxOffset, sitBytes.length),
                         sitEntry.name(),
                         siblingDirectory)
                 .document();
-        embedded.setTrackOrigin(resolvedOrigin);
+        embedded.setTrackOrigin(origin == TrackDocument.TrackOrigin.UNKNOWN ? TrackDocument.TrackOrigin.MTM2 : origin);
         embedded.setComment(archiveComment);
         return Optional.of(embedded);
-    }
-
-    private static TrackDocument.TrackOrigin resolveEmbeddedTrackOrigin(
-            TrackDocument.TrackOrigin preambleOrigin, TrackDocument.TrackOrigin magicOrigin) {
-        if (preambleOrigin == TrackDocument.TrackOrigin.CPR) {
-            return TrackDocument.TrackOrigin.CPR;
-        }
-        if (preambleOrigin == TrackDocument.TrackOrigin.MTM2) {
-            return TrackDocument.TrackOrigin.MTM2;
-        }
-        if (preambleOrigin == TrackDocument.TrackOrigin.MTM1) {
-            return magicOrigin == TrackDocument.TrackOrigin.MTM2
-                    ? TrackDocument.TrackOrigin.MTM2
-                    : TrackDocument.TrackOrigin.MTM1;
-        }
-        if (magicOrigin != TrackDocument.TrackOrigin.UNKNOWN) {
-            return magicOrigin;
-        }
-        return TrackDocument.TrackOrigin.MTM2;
     }
 }

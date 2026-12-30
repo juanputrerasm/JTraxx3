@@ -54,7 +54,11 @@ public final class TrackImporterRegistry {
         importers.add(new ExtensionTrackImporter(".sit") {
             @Override
             public TrackImportResult importTrack(TrackImportRequest request) throws IOException {
-                TrackLoadResult result = new TrackEdSitLoader(request.progressListener())
+                ApplicationPreferences preferences = request.preferences();
+                TrackLoadResult result = new TrackEdSitLoader(
+                        request.progressListener(),
+                        preferences.artFolder(),
+                        preferences.modelsFolder())
                         .loadWithReport(request.source());
                 return new TrackImportResult(
                         result.document(),

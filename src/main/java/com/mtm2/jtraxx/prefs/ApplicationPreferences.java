@@ -21,6 +21,7 @@ public record ApplicationPreferences(
         Path podFolder,
         Path sitFolder,
         Path soundFolder,
+        Path patternFile,
         int zoomPercent,
         boolean showCourses,
         boolean showObjects,
@@ -58,7 +59,11 @@ public record ApplicationPreferences(
         int colorObjOutline,
         int colorCourse,
         int terrainBrushWidth,
-        int terrainBrushHeight) {
+        int terrainBrushHeight,
+        int lightDark,
+        int lightBright,
+        int lightAltitudeBias,
+        int lightShadow) {
     private static final String SHOW_HB_UNDERGROUND_PROPERTY = "jtraxx.showHellbenderUndergroundDefObjects";
 
     private static final Pattern STRING_FIELD = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(null|\"((?:\\\\.|[^\"])*)\")");
@@ -68,6 +73,7 @@ public record ApplicationPreferences(
     public static ApplicationPreferences defaults() {
         return new ApplicationPreferences(
                 Boolean.getBoolean(SHOW_HB_UNDERGROUND_PROPERTY),
+                null,
                 null,
                 null,
                 null,
@@ -110,7 +116,11 @@ public record ApplicationPreferences(
                 0xFFFFFFFF,
                 0xFFFF4040,
                 5,
-                5);
+                5,
+                153,
+                237,
+                0,
+                0);
     }
 
     public static Path preferencesPath() {
@@ -119,6 +129,11 @@ public record ApplicationPreferences(
             return Path.of(appData, "JTraxx", "preferences.json");
         }
         return Path.of(System.getProperty("user.home", "."), ".jtraxx", "preferences.json");
+    }
+
+    /** The folder JTraxx keeps its own files in. */
+    public static Path dataFolder() {
+        return preferencesPath().getParent();
     }
 
     public static ApplicationPreferences load() {
@@ -151,6 +166,7 @@ public record ApplicationPreferences(
                 pathValue(json, "podFolder", d.podFolder()),
                 pathValue(json, "sitFolder", d.sitFolder()),
                 pathValue(json, "soundFolder", d.soundFolder()),
+                pathValue(json, "patternFile", d.patternFile()),
                 intValue(json, "zoomPercent", d.zoomPercent()),
                 booleanValue(json, "showCourses", d.showCourses()),
                 booleanValue(json, "showObjects", d.showObjects()),
@@ -202,7 +218,11 @@ public record ApplicationPreferences(
                 colorValue(json, "colorObjOutline", d.colorObjOutline()),
                 colorValue(json, "colorCourse", d.colorCourse()),
                 intValue(json, "terrainBrushWidth", d.terrainBrushWidth()),
-                intValue(json, "terrainBrushHeight", d.terrainBrushHeight()));
+                intValue(json, "terrainBrushHeight", d.terrainBrushHeight()),
+                intValue(json, "lightDark", d.lightDark()),
+                intValue(json, "lightBright", d.lightBright()),
+                intValue(json, "lightAltitudeBias", d.lightAltitudeBias()),
+                intValue(json, "lightShadow", d.lightShadow()));
     }
 
     private String toJson() {
@@ -213,6 +233,7 @@ public record ApplicationPreferences(
                 + "  \"podFolder\": " + jsonPath(podFolder) + ",\n"
                 + "  \"sitFolder\": " + jsonPath(sitFolder) + ",\n"
                 + "  \"soundFolder\": " + jsonPath(soundFolder) + ",\n"
+                + "  \"patternFile\": " + jsonPath(patternFile) + ",\n"
                 + "  \"zoomPercent\": " + zoomPercent + ",\n"
                 + "  \"showCourses\": " + showCourses + ",\n"
                 + "  \"showObjects\": " + showObjects + ",\n"
@@ -250,7 +271,11 @@ public record ApplicationPreferences(
                 + "  \"colorObjOutline\": \"" + colorHex(colorObjOutline) + "\",\n"
                 + "  \"colorCourse\": \"" + colorHex(colorCourse) + "\",\n"
                 + "  \"terrainBrushWidth\": " + terrainBrushWidth + ",\n"
-                + "  \"terrainBrushHeight\": " + terrainBrushHeight + "\n"
+                + "  \"terrainBrushHeight\": " + terrainBrushHeight + ",\n"
+                + "  \"lightDark\": " + lightDark + ",\n"
+                + "  \"lightBright\": " + lightBright + ",\n"
+                + "  \"lightAltitudeBias\": " + lightAltitudeBias + ",\n"
+                + "  \"lightShadow\": " + lightShadow + "\n"
                 + "}\n";
     }
 
@@ -284,51 +309,7 @@ public record ApplicationPreferences(
                 merged.add(n);
             }
         }
-        return new ApplicationPreferences(
-                showHellbenderUndergroundDefObjects,
-                artFolder,
-                modelsFolder,
-                podFolder,
-                sitFolder,
-                soundFolder,
-                zoomPercent,
-                showCourses,
-                showObjects,
-                showGroundBoxes,
-                showModelGrid,
-                showGroundBoxGrid,
-                terrainOccludesObjectAndGroundBoxGrids,
-                showSelectionText,
-                showViewportCoordinateLabel,
-                showWater,
-                showBackdrop,
-                showColliderBoxes,
-                waterRenderStyle,
-                displayGamma,
-                terrainGridExtentMode,
-                cameraX,
-                cameraY,
-                cameraZ,
-                yawDegrees,
-                pitchDegrees,
-                lockViewAltitude,
-                sidebarViewExpanded,
-                sidebarCameraExpanded,
-                cameraMoveStep,
-                cameraTurnStep,
-                cameraAcceleration,
-                List.copyOf(merged),
-                autosaveEnabled,
-                autosaveIntervalMinutes,
-                autosaveKeepOriginal,
-                colorSkyTop,
-                colorSkyBottom,
-                colorTopDownGrid,
-                colorTerrainWire,
-                colorObjOutline,
-                colorCourse,
-                terrainBrushWidth,
-                terrainBrushHeight);
+        return withRecentTracks(merged);
     }
 
     public ApplicationPreferences withoutRecentTrack(Path path) {
@@ -356,6 +337,10 @@ public record ApplicationPreferences(
                 kept.add(p);
             }
         }
+        return withRecentTracks(kept);
+    }
+
+    private ApplicationPreferences withRecentTracks(List<Path> paths) {
         return new ApplicationPreferences(
                 showHellbenderUndergroundDefObjects,
                 artFolder,
@@ -363,6 +348,7 @@ public record ApplicationPreferences(
                 podFolder,
                 sitFolder,
                 soundFolder,
+                patternFile,
                 zoomPercent,
                 showCourses,
                 showObjects,
@@ -389,7 +375,7 @@ public record ApplicationPreferences(
                 cameraMoveStep,
                 cameraTurnStep,
                 cameraAcceleration,
-                List.copyOf(kept),
+                List.copyOf(paths),
                 autosaveEnabled,
                 autosaveIntervalMinutes,
                 autosaveKeepOriginal,
@@ -400,7 +386,11 @@ public record ApplicationPreferences(
                 colorObjOutline,
                 colorCourse,
                 terrainBrushWidth,
-                terrainBrushHeight);
+                terrainBrushHeight,
+                lightDark,
+                lightBright,
+                lightAltitudeBias,
+                lightShadow);
     }
 
     private static String jsonPathArray(List<Path> paths) {

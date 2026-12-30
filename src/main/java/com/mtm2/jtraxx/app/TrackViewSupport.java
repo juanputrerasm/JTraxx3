@@ -2,6 +2,8 @@ package com.mtm2.jtraxx.app;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.render.api.ViewportDefinition;
+import java.util.Arrays;
+import openphotex.tv.TvTnl;
 
 /**
  * Shared camera and framing helpers for CLI and desktop viewport flows.
@@ -34,6 +36,16 @@ public final class TrackViewSupport {
     }
 
     public static PerspectiveDefaults computePerspectiveDefaults(TrackDocument document) {
+        if (document.getTunnel() != null) {
+            // The middle of the mouth's corners: the centre itself lies in the wall of a tube that is open on one side.
+            double[] mouth = Arrays.stream(TvTnl.tunnelSegmentGeometry(document.getTunnel().segments().get(0)).ringA())
+                    .reduce(new double[2], (sum, corner) -> new double[] {sum[0] + corner[0], sum[1] + corner[1]});
+            int corners = document.getTunnel().segments().get(0).sides();
+            int[] start = TrackDocument.TUNNEL_START;
+            return new PerspectiveDefaults(
+                    start[0] + (int) (mouth[0] / corners / 64), start[1] + 16, start[2] * 3 + (int) (mouth[1] / corners * 3 / 128),
+                    0, 0, 60, 16384);
+        }
         int[] center = computeSuggestedCenter(document);
         Bounds bounds = new Bounds();
         document.getBoxes().forEach(box -> bounds.include(box.getPosition()[0], box.getPosition()[1]));

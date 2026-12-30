@@ -39,6 +39,17 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    void gpuRendererDoesNotImportIoUiAppOrEditor() throws IOException {
+        assertNoImports(
+                "com/mtm2/jtraxx/render/gpu",
+                List.of(
+                        "com.mtm2.jtraxx.app.",
+                        "com.mtm2.jtraxx.editor.",
+                        "com.mtm2.jtraxx.io.",
+                        "com.mtm2.jtraxx.ui."));
+    }
+
+    @Test
     void podPackageStaysArchiveFocused() throws IOException {
         assertNoImports(
                 "com/mtm2/jtraxx/io/pod",

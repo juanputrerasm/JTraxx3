@@ -1,0 +1,156 @@
+NULL	(default/none)
+airhorn	Horn
+ball	Soccer kick
+barn1	"...Get off my lawn"
+barricad	Crunch
+bear1	Bear growl
+bear2	Bear growl
+bell3	Dink
+bird1	Birds
+bird2	Birds
+bird3	Birds
+bird4	Birds
+bird5	Birds
+birdfun1	Funky birds
+birdfun2	Funky birds
+birds1	More birds
+birds2	More birds
+buzz3	Clunk
+buzzer3	Buzzer
+check2	Bell
+chickn1	Clucking chicken
+chickn2	Clucking chicken
+chickn3	Clucking chicken
+chkclick	Horn
+chuck	Engine
+coffin1	Muffled voice
+cow1	Moo
+cow2	Moo
+cowpain	Moo/moan
+coyote1	Coyote howl
+coyote2	Coyote howl
+coyote3	Coyote howl
+coyote4	Coyote howl
+coyote5	Coyote howl
+crash_11	"Oh, the humanity!"
+crash1	Crash
+crow2	Crow squawk
+crow3	Crow squawk
+crow4	Crow squawk
+crow5	Crow squawk
+crunchx	Big crash
+d-growl1	Dog snarl
+d-growl2	Dog snarl
+diesel	Truck engine
+dino1	Dinosaur
+dino2b	Dinosaur
+doctor1	Witch-doctor
+dog2	Woof
+dog4	Woof
+dog5	Woof
+dog6	Woof
+dog7	Woof
+eagle1	Eagle
+eagle2	Eagle
+eagle3	Eagle
+eagle4	Eagle
+fenceht6	Crunch fence
+fenceht7	Crunch fence
+fenceht8	Crunch fence
+fenceht9	Crunch fence
+flushx	Toilet
+flushy	Toilet
+gate1	Crash gate
+gate2	Crash gate
+gen_07	"What the heck was that?!"
+go	"Go!"
+gorril	Snorting gorilla
+gorril2	Snorting gorilla
+growl	Monster growling
+growl1	Monster growling
+growl3	Monster growling
+growl4	Monster growling
+growl5	Monster growling
+growl6	Monster growling
+hawk	Hawk
+Hay	Hit hay bail
+hickz	Redneck complaining
+hitpost	Hard impact
+hitpost1	Hard impact
+holdback	"Back!"
+horn1	General Lee
+horn-a	Toy honk
+horn-f	Arooooga
+horse1	Neigh
+horse2	Neigh
+horse3	Neigh
+horse4	Neigh
+horse5	Neigh
+hound2	Dog woof
+howl1	Dogs howling
+howl2	Dogs howling
+howl4	Dogs howling
+indian3	Indian "music"
+leopard1	Leopard growl
+leopard2	Leopard growl
+leopard4	Leopard growl
+light1	Lightning
+light2	Lightning
+light3	Lightning
+light4	Lightning
+light5	Lightning
+light6	Lightning
+light7	Lightning
+monkey1	ooo ooo ooo aaa aaa
+monkey2	ooo ooo ooo aaa aaa
+monkey3	ooo ooo ooo aaa aaa
+monkey4	ooo ooo ooo aaa aaa
+monkey5	ooo ooo ooo aaa aaa
+owl1	Owl
+panther1	Cat snarl
+panther2	Cat snarl
+parrot1	Squawking parrot
+parrot2	Squawking parrot
+parrot3	Squawking parrot
+parrot4	Squawking parrot
+pig1	Pig snorting
+pig2	Pig snorting
+pig3	Pig snorting
+pig4	Pig snorting
+pole1x	Bang!
+pole2x	Bang!
+pylon	Thunk
+reverse	Beep
+rock1	Crumbling rocks
+rock2	Crumbling rocks
+rooster	Cock-a-doodle-doo
+scream-w	Clunk-screeeaaam
+scream4	Scream
+screamx	Crowd screaming
+setup	Boop-boop-boop
+sheep1	Baaaa
+sheep3	Baaaa
+sheet2	Bash metal
+sheet5	Bash metal
+sheet7	Bash metal
+shutter	Click
+splash1	Splash
+t-can2	Bonk oil drum
+telepole	Pole crashing
+teradcy1	Dinosaur screech
+teradcy2	Dinosaur screech
+thundr3b	Thunder
+thundr5	Thunder
+thundr6b	Thunder
+thundr9b	Thunder
+tr-horn	Train horn
+tr-horn2	Train horn (long)
+tr-roll1	Crumpling metal
+tr-roll2	Crumpling metal
+tr-roll3	Crumpling metal
+tr-roll4	Crumpling metal
+trash	Tipping garbage
+wolf1	Woooooooooooooooo
+wolf2	Woooooooooooooooo
+yeehaw	Redneck/Clinton
+

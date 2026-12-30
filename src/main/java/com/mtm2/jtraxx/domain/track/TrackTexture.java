@@ -5,6 +5,7 @@ public final class TrackTexture {
     private int width;
     private int height;
     private byte[] data;
+    private TextureSource source;
     private int type;
     private int depth;
     private boolean bad;
@@ -38,8 +39,19 @@ public final class TrackTexture {
         return data;
     }
 
+    /** New pixels, in the track's colours. The picture they came from, if any, is forgotten. */
     public void setData(byte[] data) {
         this.data = data;
+        this.source = null;
+    }
+
+    /** The picture in its own colours, or null when only {@link #getData()} is known. */
+    public TextureSource getSource() {
+        return source;
+    }
+
+    public void setSource(TextureSource source) {
+        this.source = source;
     }
 
     public int getType() {

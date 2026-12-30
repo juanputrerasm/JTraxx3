@@ -1,12 +1,16 @@
 package com.mtm2.jtraxx.app;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackTerrain;
+import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.io.pod.PodAssetExtractor;
 import com.mtm2.jtraxx.io.podtrack.PodTrackExporter;
 import com.mtm2.jtraxx.io.podtrack.PodTrackLoader;
+import com.mtm2.jtraxx.io.stock.StockAssets;
 import com.mtm2.jtraxx.io.txx.TxxTrackWriter;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -49,16 +53,38 @@ public final class TrackFileService {
     }
 
     /** Creates a blank 256×256 flat track with a default name and no objects. */
-    public TrackDocument createNewTrack() {
+    /** A blank track as Traxx's New makes it: flat, evenly lit, with the default palette, fog and pictures. */
+    public TrackDocument createNewTrack(boolean mtm2) {
         TrackDocument doc = new TrackDocument();
-        doc.setTrackName("New Track");
+        doc.setMtm2(mtm2);
         doc.setSourceName("New Track");
-        doc.setPrefix("NEWTRK");
-        doc.getTerrain().setGridSize(256);
-        byte[] raw = new byte[256 * 256];
-        java.util.Arrays.fill(raw, (byte) 10);
+        int cells = 256 * 256;
+        byte[] raw = new byte[cells];
+        Arrays.fill(raw, (byte) 100);
+        byte[] lte = new byte[cells * 7];
+        for (int i = 0; i < cells; i++) {
+            lte[i * 7] = (byte) 0xED;
+        }
         doc.getTerrain().setRawData(raw);
-        doc.getTerrain().setClrData(new byte[256 * 256 * 2]);
+        doc.getTerrain().setClrData(new byte[cells * 2]);
+        doc.getTerrain().setLteData(lte);
+        TrackTerrain.applyBlobInference(doc.getTerrain(), doc.getTerrain().getClrData(), lte);
+        for (int i = 0; i < 9; i++) {
+            TrackTruck truck = new TrackTruck();
+            truck.setName("");
+            truck.setPosition(new int[] {8192, 8192, 100});
+            doc.getTrucks().add(truck);
+        }
+        if (mtm2) {
+            doc.getPalette().setName("");
+            doc.getPalette().setActData(StockAssets.palette(0));
+            doc.setFogMap(StockAssets.farmRoadFogMap());
+            doc.setSmallBitmap(StockAssets.browsePicture());
+            doc.setLargeBitmap(StockAssets.icon());
+        } else {
+            doc.getPalette().setName("ART\\METALCR2.ACT");
+            doc.getPalette().setActData(StockAssets.metalcr2Palette());
+        }
         return doc;
     }
 
@@ -66,8 +92,9 @@ public final class TrackFileService {
         txxTrackWriter.write(document, path);
     }
 
-    public void writePod(TrackDocument document, Path path) throws IOException {
-        podTrackExporter.write(document, path);
+    /** Writes a POD for the game; {@code artFolder} may be null. Returns what is wrong with it, if anything. */
+    public List<String> writePod(TrackDocument document, Path path, Path artFolder) throws IOException {
+        return podTrackExporter.write(document, path, artFolder);
     }
 
     public record PodTrackChoice(int trackIndex, String entryName, String displayName, boolean tunnelWorld) {

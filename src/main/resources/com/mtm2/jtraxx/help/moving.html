@@ -1,0 +1,69 @@
+<html><head><title>Moving around</title><style>body{font-family:sans-serif;font-size:12pt;margin:10px 14px} h2{font-size:16pt;color:#000080} p{margin:0 0 9px 0} pre{font-size:11pt} li{margin:0 0 3px 0}</style></head><body>
+<h2>Moving around</h2>
+<p><b>Keyboard Summary.</b></p>
+<ul>
+<li>Up/Down - Move forwards/back.</li>
+<li>Shift - Turbo.</li>
+<li>Left/Right - Change view orientation angle left/right.</li>
+<li>PgUp/PgDn - Change view elevation angle up/down.</li>
+<li>Numpad 5 - Set view elevation to straight-ahead (parallel to surface).</li>
+<li>A/Z - Move vertical viewpoint location up/down.</li>
+<li>S/X and [ ] - Increase/decrease terrain altitude; raise/lower ground box.</li>
+<li>S/X - Raise/lower scenery object 1 unit.</li>
+<li>S/X+Shift - Raise/lower scenery object 5 units.</li>
+<li>S/X+Ctrl+Shift - Raise/lower scenery object 0.1 unit.</li>
+<li>D/C - Move scenery object east/west 1 unit.</li>
+<li>D/C+Shift - Move scenery object east/west 10 units.</li>
+<li>D/C+Ctrl+Shift - Move scenery object east/west 100 units.</li>
+<li>F/V - Move scenery object north/south 1 unit.</li>
+<li>F/V+Shift - Move scenery object north/south 10 units.</li>
+<li>F/V +Ctrl+Shift - Move scenery object north/south 100 units.</li>
+<li>G/B - Tilt scenery object east/west 1&#186;.</li>
+<li>G/B+Shift - Tilt scenery object east/west 0.1&#186;.</li>
+<li>G/B+Ctrl+Shift - Tilt scenery object east/west 0.01&#186;.</li>
+<li>H/N - Tilt scenery object north/south 1&#186;.</li>
+<li>H/N+Shift - Tilt scenery object north/south 0.1&#186;.</li>
+<li>H/N+Ctrl+Shift - Tilt scenery object north/south 0.01&#186;.</li>
+<li>1/2 - Increase/decrease object box X dimension by 1 foot.</li>
+<li>1/2+Shift - Increase/decrease object box X dimension by 10 feet.</li>
+<li>1/2+Shift+Ctrl - Increase/decrease object box X dimension by 25 feet.</li>
+<li>3/4 - Increase/decrease object box Y dimension by 1 foot.</li>
+<li>3/4+Shift - Increase/decrease object box Y dimension by 10 feet.</li>
+<li>3/4+Shift+Ctrl - Increase/decrease object box Y dimension by 25 feet.</li>
+<li>5/6 - Increase/decrease object box Z dimension by 1 foot.</li>
+<li>5/6+Shift - Increase/decrease object box Z dimension by 10 feet.</li>
+<li>5/6+Shift+Ctrl - Increase/decrease object box Z dimension by 25 feet.</li>
+<li>Tab - Cycle through terrain edit grid orientations; select scenery object (cyclic, near to far).</li>
+<li>+/- - Increase/decrease terrain editing curvature.</li>
+<li>Space - Apply texture/terrain editing operation; apply texture.</li>
+<li>&lt;,/.&gt; - "Strafe" left/right.</li>
+<li>R/M - Rotate/Mirror texture area (with Ctrl opposite direction).</li>
+<li>R/T - Rotate scenery object 1&#186;; with Shift 10&#186;.</li>
+<li>R/T+Ctrl - Rotate scenery object 0.1&#186;.</li>
+<li>R/T+Ctrl+Shift - Rotate scenery object 0.01&#186;.</li>
+<li>R/M+Ctrl - Rotate/Mirror selected textures.</li>
+<li>C/V+Ctrl - Copy/Paste texture area, terrain area, scenery object, ground box.</li>
+<li>Ctrl+mouseclick - Select animated texture frame (in order).</li>
+<li>Del - Delete scenery object, ground box.</li>
+<li>Home - Point view Northward.</li>
+<li>F1 - Help</li>
+<li>F2 - Remember current location/view.</li>
+<li>F3 - Return to remembered location/view.</li>
+<li>F4 - Follow terrain while roaming.</li>
+<li>F5 - Toggle Course display.</li>
+<li>F6 - Toggle Object display.</li>
+<li>F7 - Toggle Ground-box display.</li>
+<li>F8 - Toggle water.</li>
+<li>F9 - Toggle backdrop.</li>
+</ul>
+<p>Moving forward and back is done using the Up/Down arrow keys. Hold down the <b>&lt;shift&gt;</b> key while moving to go faster. Note that you can use <b>F4</b> to lock current view height relative to the ground while moving around. You can use this for a pseudo-test-drive around your track.</p>
+<p>The Left/Right arrow keys change the orientation angle (think of it as steering).</p>
+<p>PgUp and PgDn change the view elevation angle - PgDn points the view downward, PgUp points the view upward. The central numpad key (5) sets the elevation angle to horizontal - useful for getting truck's-eye-view of terrain.</p>
+<p>Changing your vertical position relative to the world surface is done using the A and Z keys - A to go up, Z to go down.</p>
+<p>Just take a few seconds to work with these controls, and it soon becomes intuitive.</p>
+<p>You can use any of these keys in any combination at a time - for example, to rotate the viewing angle while dropping down to ground level hold down the Right arrow and Z.</p>
+<p>It is possible to go below the world surface (can be useful for looking at groundbox undersides). This also means you can go through hills etc.</p>
+<p>By double-clicking on the small map display you can immediately jump to any location on the track. The map displays the start points of each (if any) of the main course segments in the track, so you have an idea where things are. The green dot indicates the start position of the first course segment (#0), so you can see approximately where the start line is.</p>
+<p>Your current view-point location coordinates are show at the bottom of the window. The X/Y values range from 0-&gt;255, representing the grid square you are currently over. The Z value may exceed 255 because the program allows you to view the track from higher up than the extent of the track itself.</p>
+<p>Note that X/Y coordinates for scenery objects, truck positions etc range from 0-&gt;16383 because each grid square is 64 pixels wide and these items are located on that coordinate basis.</p>
+</body></html>

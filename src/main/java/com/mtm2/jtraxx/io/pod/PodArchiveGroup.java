@@ -42,26 +42,43 @@ public final class PodArchiveGroup {
         return resolved.archive().getEntryBytes(resolved.entry());
     }
 
-    /**
-     * Locates an entry the same way {@link PodTrackLoader} resolves level resources: full path, title, then
-     * {@code DATA\} + title when the name has no directory prefix.
-     */
+    /** The entry with this path, or the first with this file name. */
     public Optional<Resolved> locateAsset(String title) {
         String u = upper(title);
         if (u.isBlank()) {
             return Optional.empty();
         }
+        String bare = u.substring(u.lastIndexOf('\\') + 1);
         for (PodArchive archive : archives) {
-            Optional<PodArchive.Entry> hit =
-                    archive.findEntry(u).or(() -> archive.findEntryByTitle(u));
-            if (hit.isEmpty() && !u.startsWith("DATA\\")) {
-                hit = archive.findEntry("DATA\\" + u).or(() -> archive.findEntryByTitle(u));
-            }
+            Optional<PodArchive.Entry> hit = archive.findEntry(u).or(() -> archive.findEntryByTitle(bare));
             if (hit.isPresent()) {
                 return Optional.of(new Resolved(archive, hit.get()));
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * {@code title} in {@code folder} when it is there, else anywhere. A track may have a texture with the name of its
+     * terrain.
+     */
+    public Optional<Resolved> locateIn(String folder, String title) {
+        String path = folder + "\\" + upper(title);
+        for (PodArchive archive : archives) {
+            Optional<PodArchive.Entry> hit = archive.findEntry(path);
+            if (hit.isPresent()) {
+                return Optional.of(new Resolved(archive, hit.get()));
+            }
+        }
+        return locateAsset(title);
+    }
+
+    public Optional<byte[]> find(String title) {
+        return locateAsset(title).map(this::readBytes);
+    }
+
+    public Optional<byte[]> findIn(String folder, String title) {
+        return locateIn(folder, title).map(this::readBytes);
     }
 
     /**
@@ -98,7 +115,7 @@ public final class PodArchiveGroup {
     }
 
     private static String upper(String value) {
-        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        return value == null ? "" : value.trim().replace('/', '\\').toUpperCase(Locale.ROOT);
     }
 }
 

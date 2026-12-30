@@ -1,5 +1,6 @@
 package com.mtm2.jtraxx.ui.action;
 
+import java.awt.Component;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.function.Consumer;
@@ -23,25 +24,29 @@ public final class MainMenuBuilder {
         JMenuBar menuBar = new JMenuBar();
 
         JMenu file = new JMenu("File");
-        file.add(menuItem("New Track", actions.newTrack()));
-        file.add(menuItem("Open Track...", actions.chooseAndOpenTrack()));
+        file.add(menuItemWithAccelerator("New Track", actions.newTrack(), shortcut(KeyEvent.VK_N)));
+        file.add(menuItem("New MTM1 Track", actions.newMtm1Track()));
+        file.add(menuItemWithAccelerator("Open Track...", actions.chooseAndOpenTrack(), shortcut(KeyEvent.VK_O)));
         file.add(menuItem("Clone SIT Track...", actions.cloneTrack()));
         JMenu recentTracksMenu = new JMenu("Load recent tracks");
         file.add(recentTracksMenu);
         file.add(menuItem("Reload Track", actions.reloadTrack()));
+        JMenuItem saveItem = menuItemWithAccelerator("Save", actions.saveTxx(), shortcut(KeyEvent.VK_S));
+        file.add(saveItem);
         file.add(menuItem("Save TXX As...", actions.saveTxxAs()));
         file.addSeparator();
-        file.add(menuItem("Write POD File...", actions.writePodFile()));
+        file.add(menuItemWithAccelerator("Write POD File...", actions.writePodFile(), shortcut(KeyEvent.VK_W)));
         file.addSeparator();
         file.add(menuItem("Export View PNG...", actions.exportCurrentViewport()));
+        file.add(menuItemWithAccelerator("Print View...", actions.printView(), shortcut(KeyEvent.VK_P)));
         file.addSeparator();
         file.add(menuItem("Exit", actions.exit()));
 
         JMenu edit = new JMenu("Edit");
-        edit.add(menuItemWithAccelerator("Undo", actions.undo(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK)));
-        edit.add(menuItemWithAccelerator("Redo", actions.redo(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK)));
+        JMenuItem undoItem = menuItemWithAccelerator("Undo", actions.undo(), shortcut(KeyEvent.VK_Z));
+        edit.add(undoItem);
+        JMenuItem redoItem = menuItemWithAccelerator("Redo", actions.redo(), shortcut(KeyEvent.VK_Y));
+        edit.add(redoItem);
         edit.addSeparator();
         edit.add(menuItem("Track Components...", actions.showTrackComponentsDialog()));
         edit.addSeparator();
@@ -52,6 +57,8 @@ public final class MainMenuBuilder {
         JMenu view = new JMenu("View");
         view.add(menuItem("Perspective View (3D)", actions.setPerspectiveView()));
         view.add(menuItem("Top Down View (Map)", actions.setTopDownView()));
+        BarItems barItems = new BarItems(new JMenu("Bars"));
+        view.add(barItems.menu());
         view.addSeparator();
         view.add(menuItem("Textures...", actions.showTextureViewer()));
         view.add(menuItem("Models...", actions.showModelViewer()));
@@ -83,7 +90,8 @@ public final class MainMenuBuilder {
         navigation.add(lockAltitudeItem);
 
         JMenu help = new JMenu("Help");
-        help.add(menuItem("Keyboard Shortcuts", actions.showKeyboardShortcutsDialog()));
+        help.add(menuItemWithoutViewportRefocus("Contents", actions.showHelp()));
+        help.add(menuItemWithoutViewportRefocus("Keyboard Summary", actions.showKeyboardSummary()));
         help.addSeparator();
         help.add(menuItem("About JTraxx", actions.showAboutDialog()));
 
@@ -93,7 +101,15 @@ public final class MainMenuBuilder {
         menuBar.add(special);
         menuBar.add(navigation);
         menuBar.add(help);
-        return new Components(menuBar, recentTracksMenu, lockAltitudeItem);
+        return new Components(menuBar, recentTracksMenu, barItems, lockAltitudeItem, undoItem, redoItem, saveItem);
+    }
+
+    /** Command on a Mac, Ctrl elsewhere. */
+    private static KeyStroke shortcut(int keyCode) {
+        int mask = java.awt.GraphicsEnvironment.isHeadless()
+                ? InputEvent.CTRL_DOWN_MASK
+                : java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        return KeyStroke.getKeyStroke(keyCode, mask);
     }
 
     private JMenuItem menuItem(String label, Runnable action) {
@@ -118,16 +134,35 @@ public final class MainMenuBuilder {
         return item;
     }
 
-    public record Components(JMenuBar menuBar, JMenu recentTracksMenu, JCheckBoxMenuItem lockAltitudeItem) {
+    public record Components(
+            JMenuBar menuBar,
+            JMenu recentTracksMenu,
+            BarItems barItems,
+            JCheckBoxMenuItem lockAltitudeItem,
+            JMenuItem undoItem,
+            JMenuItem redoItem,
+            JMenuItem saveItem) {
+    }
+
+    /** The menu that shows and hides the bars around the picture. */
+    public record BarItems(JMenu menu) {
+        public void show(String name, Component bar) {
+            JCheckBoxMenuItem item = new JCheckBoxMenuItem(name, true);
+            item.addActionListener(event -> bar.setVisible(item.isSelected()));
+            menu.add(item);
+        }
     }
 
     public record Actions(
             Runnable newTrack,
+            Runnable newMtm1Track,
             Runnable chooseAndOpenTrack,
             Runnable reloadTrack,
+            Runnable saveTxx,
             Runnable saveTxxAs,
             Runnable writePodFile,
             Runnable exportCurrentViewport,
+            Runnable printView,
             Runnable exit,
             Runnable showTrackComponentsDialog,
             Runnable extractModelsAndArt,
@@ -150,7 +185,8 @@ public final class MainMenuBuilder {
             Runnable saveCurrentLocation,
             Runnable returnToSavedLocation,
             Consumer<Boolean> lockViewAltitude,
-            Runnable showKeyboardShortcutsDialog,
+            Runnable showHelp,
+            Runnable showKeyboardSummary,
             Runnable showAboutDialog,
             Runnable cloneTrack,
             Runnable showTrackStatistics,

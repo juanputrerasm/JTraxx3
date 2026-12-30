@@ -1,107 +1,49 @@
 package com.mtm2.jtraxx.io.raw;
 
-import com.mtm2.jtraxx.app.LoadProgressListener;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.TrackGroundBox;
-import com.mtm2.jtraxx.io.pod.PodArchive;
 import com.mtm2.jtraxx.io.pod.PodArchiveGroup;
-import java.util.Locale;
-import java.util.Optional;
+import openphotex.terrain.GroundBoxes;
 
-/**
- * Loads MTM ground-box layers from companion RA0, RA1, and CL0 resources.
- */
+/** Loads the ground boxes of the {@code .RA0}, {@code .RA1} and {@code .CL0} grids beside a terrain. */
 public final class GroundBoxLayerLoader {
-    private final LoadProgressListener progressListener;
-
-    public GroundBoxLayerLoader() {
-        this(LoadProgressListener.NONE);
+    private GroundBoxLayerLoader() {
     }
 
-    public GroundBoxLayerLoader(LoadProgressListener progressListener) {
-        this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
-    }
-
-    public void load(TrackDocument document, PodArchive archive, String rawName) {
-        load(document, PodArchiveGroup.single(archive), rawName);
-    }
-
-    public void load(TrackDocument document, PodArchiveGroup group, String rawName) {
-        progress("Reading ground box layers", 42);
-        String ra0Name = replaceExtension(rawName, ".RA0");
-        String ra1Name = replaceExtension(rawName, ".RA1");
-        String cl0Name = replaceExtension(rawName, ".CL0");
-
-        Optional<PodArchiveGroup.Resolved> ra0Entry = resolveAsset(group, ra0Name);
-        Optional<PodArchiveGroup.Resolved> ra1Entry = resolveAsset(group, ra1Name);
-        Optional<PodArchiveGroup.Resolved> cl0Entry = resolveAsset(group, cl0Name);
-        if (ra0Entry.isEmpty() || ra1Entry.isEmpty() || cl0Entry.isEmpty()) {
-            return;
+    public static void load(TrackDocument document, PodArchiveGroup group, String rawName) {
+        int dot = rawName.lastIndexOf('.');
+        String stem = dot >= 0 ? rawName.substring(0, dot) : rawName;
+        byte[] lower = group.findIn("DATA", stem + ".RA0").orElse(null);
+        byte[] upper = group.findIn("DATA", stem + ".RA1").orElse(null);
+        byte[] faces = group.findIn("DATA", stem + ".CL0").orElse(null);
+        if (lower != null && upper != null && faces != null) {
+            apply(document, lower, upper, faces);
         }
+    }
 
-        byte[] ra0 = group.readBytes(ra0Entry.get());
-        byte[] ra1 = group.readBytes(ra1Entry.get());
-        byte[] cl0 = group.readBytes(cl0Entry.get());
-        int grid = document.getTerrain().getGridSize();
-        int cells = grid * grid;
-        if (ra0.length < cells || ra1.length < cells || cl0.length < cells * 12L) {
-            return;
-        }
-
-        document.setRa0(ra0);
-        document.setRa1(ra1);
+    /** One ground box for each cell with an upper height, as Traxx's RebuildFromRA01CL0. */
+    public static void apply(TrackDocument document, byte[] lower, byte[] upper, byte[] faces) {
         document.getGroundBoxes().clear();
-
-        for (int y = 0; y < grid; y++) {
-            if ((y & 31) == 0) {
-                progress("Building ground boxes", 43 + Math.round((y / (float) Math.max(1, grid - 1)) * 7.0f));
+        for (GroundBoxes.GroundBox cell :
+                GroundBoxes.decodeGroundBoxes(lower, upper, faces, document.getTerrain().getGridSize())) {
+            TrackGroundBox box = new TrackGroundBox();
+            box.setX(cell.x());
+            box.setY(cell.y());
+            box.setWidth(1);
+            box.setHeight(1);
+            box.setLower(cell.lower());
+            box.setUpper(cell.upper());
+            box.setMidX(cell.midX());
+            box.setMidY(cell.midY());
+            box.setMidZ(cell.midZ());
+            int[] words = new int[6];
+            for (int face = 0; face < 6; face++) {
+                words[face] = GroundBoxes.encodeClrWord(cell.faceTexture()[face], cell.faceMirror()[face], cell.faceRotation()[face]);
             }
-            for (int x = 0; x < grid; x++) {
-                int index = x + y * grid;
-                int upper = Byte.toUnsignedInt(ra1[index]);
-                if (upper < 1) {
-                    continue;
-                }
-
-                TrackGroundBox groundBox = new TrackGroundBox();
-                groundBox.setX(x);
-                groundBox.setY(y);
-                groundBox.setWidth(1);
-                groundBox.setHeight(1);
-                groundBox.setLower(Byte.toUnsignedInt(ra0[index]));
-                groundBox.setUpper(upper);
-                groundBox.setMidX((x << 6) + 32);
-                groundBox.setMidY((y << 6) + 32);
-                groundBox.setMidZ((groundBox.getLower() + groundBox.getUpper()) >> 1);
-
-                int[] faceTexture = new int[6];
-                int cl0Offset = index * 12;
-                for (int face = 0; face < faceTexture.length; face++) {
-                    int offset = cl0Offset + face * 2;
-                    faceTexture[face] = Byte.toUnsignedInt(cl0[offset]) | (Byte.toUnsignedInt(cl0[offset + 1]) << 8);
-                }
-                groundBox.setFaceTexture(faceTexture);
-                document.getGroundBoxes().add(groundBox);
-            }
+            box.setFaceTexture(words);
+            document.getGroundBoxes().add(box);
         }
-    }
-
-    private Optional<PodArchiveGroup.Resolved> resolveAsset(PodArchiveGroup group, String title) {
-        return group.locateAsset(upper(title));
-    }
-
-    private String replaceExtension(String value, String newExtension) {
-        int dot = value.lastIndexOf('.');
-        String base = dot >= 0 ? value.substring(0, dot) : value;
-        return base + newExtension;
-    }
-
-    private String upper(String value) {
-        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private void progress(String message, int percent) {
-        progressListener.onProgress(message, percent);
+        document.setRa0(lower);
+        document.setRa1(upper);
     }
 }
-

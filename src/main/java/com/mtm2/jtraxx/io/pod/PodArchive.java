@@ -1,8 +1,10 @@
 package com.mtm2.jtraxx.io.pod;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -14,11 +16,18 @@ public final class PodArchive {
     private final String comment;
     private final byte[] bytes;
     private final List<Entry> entries;
+    /** The first entry of each path and of each title, as the games look them up. */
+    private final Map<String, Entry> byPath = new HashMap<>();
+    private final Map<String, Entry> byTitle = new HashMap<>();
 
     PodArchive(String comment, byte[] bytes, List<Entry> entries) {
         this.comment = Objects.requireNonNull(comment);
         this.bytes = Objects.requireNonNull(bytes);
         this.entries = List.copyOf(entries);
+        for (Entry entry : this.entries) {
+            byPath.putIfAbsent(key(entry.name()), entry);
+            byTitle.putIfAbsent(entry.title(), entry);
+        }
     }
 
     public String getComment() {
@@ -41,23 +50,15 @@ public final class PodArchive {
     }
 
     public Optional<Entry> findEntry(String name) {
-        String normalized = name.toUpperCase(Locale.ROOT);
-        for (Entry entry : entries) {
-            if (entry.name().toUpperCase(Locale.ROOT).equals(normalized)) {
-                return Optional.of(entry);
-            }
-        }
-        return Optional.empty();
+        return Optional.ofNullable(byPath.get(key(name)));
     }
 
     public Optional<Entry> findEntryByTitle(String name) {
-        String normalized = name.toUpperCase(Locale.ROOT);
-        for (Entry entry : entries) {
-            if (entry.title().equals(normalized)) {
-                return Optional.of(entry);
-            }
-        }
-        return Optional.empty();
+        return Optional.ofNullable(byTitle.get(key(name)));
+    }
+
+    private static String key(String name) {
+        return name.replace('/', '\\').toUpperCase(Locale.ROOT);
     }
 
     public byte[] getEntryBytes(Entry entry) {

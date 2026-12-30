@@ -3,6 +3,9 @@ package com.mtm2.jtraxx.domain.track;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import openphotex.cpr.CprTrack;
+import openphotex.terrain.HbCavern;
+import openphotex.tv.TvTnl;
 
 /**
  * Portable root domain object derived from the legacy TrackPOD seam.
@@ -25,29 +28,16 @@ public final class TrackDocument {
         HELLBENDER
     }
 
+    private static final int VERSION_MTM2_ONLY = 0x00000001;
+
     private String sourceName;
     private String comment = "";
-    private String prefix = "JTRAXX";
+    private String prefix = "TRAXX";
     private String trackName = "new track";
     private String localeName = "Traxxville USA";
     private TrackType trackType = TrackType.CIRCUIT;
     private TrackOrigin trackOrigin = TrackOrigin.UNKNOWN;
 
-    /**
-     * Hellbender-only: axis-aligned world AABB in engine units ({@code rawDef / 65536}) for DEF horizontal placement.
-     * {@link com.mtm2.jtraxx.io.def.HellbenderFlightTerrainDefMapper}: terrain flip uses {@link #terrainGridCells()} from RAW;
-     * 180° at {@code floorMod(cell,64)} granularity. {@code worldMax} is for diagnostics. Bounds merge ground boxes,
-     * placements, and world {@code 0}.
-     */
-    private double hellbenderWorldMinX;
-
-    /** Hellbender-only: same as {@link #hellbenderWorldMinX} for DEF Z → editor map Y. */
-    private double hellbenderWorldMinZ;
-
-    private double hellbenderWorldMaxX;
-    private double hellbenderWorldMaxZ;
-
-    private boolean hellbenderWorldBoundsSet;
     private int waterLevel;
     private int versionFlags;
     private int ambientSound = 14;
@@ -76,16 +66,18 @@ public final class TrackDocument {
     private final List<TrackTruck> trucks = new ArrayList<>();
     private TrackModel backdrop;
     private TrackTexture skyTexture;
+    private Integer skyHorizon;
     private final List<TrackGroundBox> groundBoxes = new ArrayList<>();
-    private final List<RaceTrackTexture> raceTrackTextures = new ArrayList<>();
-    private final List<RaceTrackSurface> raceTrackSurfaces = new ArrayList<>();
+    private final List<TrackTexture> raceTrackTextures = new ArrayList<>();
+    private final List<CprTrack.CprTrackSurface> raceTrackSurfaces = new ArrayList<>();
     private final List<TrackSound> sounds = new ArrayList<>();
     private final List<AnimatedTexture> animatedTextures = new ArrayList<>();
     private final List<TrackTextureTransition> textureTransitions = new ArrayList<>();
     private final ArenaParameters arena = new ArenaParameters();
     private byte[] ra0 = new byte[65536];
     private byte[] ra1 = new byte[65536];
-    private final List<FlightTunnelLink> flightTunnelLinks = new ArrayList<>();
+    private TvTnl.TvTunnel tunnel;
+    private HbCavern.HbUnderground cavern;
     private final List<String> flightVideoPaths = new ArrayList<>();
     private final List<String> flightAuxiliaryResources = new ArrayList<>();
 
@@ -145,41 +137,6 @@ public final class TrackDocument {
         this.trackOrigin = trackOrigin != null ? trackOrigin : TrackOrigin.UNKNOWN;
     }
 
-    public double getHellbenderWorldMinX() {
-        return hellbenderWorldMinX;
-    }
-
-    public double getHellbenderWorldMinZ() {
-        return hellbenderWorldMinZ;
-    }
-
-    public double getHellbenderWorldMaxX() {
-        return hellbenderWorldMaxX;
-    }
-
-    public double getHellbenderWorldMaxZ() {
-        return hellbenderWorldMaxZ;
-    }
-
-    public boolean isHellbenderWorldBoundsSet() {
-        return hellbenderWorldBoundsSet;
-    }
-
-    public void setHellbenderWorldBounds(double minWorldX, double minWorldZ, double maxWorldX, double maxWorldZ) {
-        if (maxWorldX < minWorldX || maxWorldZ < minWorldZ) {
-            throw new IllegalArgumentException("Hellbender world bounds require max >= min on each axis.");
-        }
-        this.hellbenderWorldMinX = minWorldX;
-        this.hellbenderWorldMinZ = minWorldZ;
-        this.hellbenderWorldMaxX = maxWorldX;
-        this.hellbenderWorldMaxZ = maxWorldZ;
-        this.hellbenderWorldBoundsSet = true;
-    }
-
-    public void clearHellbenderWorldBounds() {
-        this.hellbenderWorldBoundsSet = false;
-    }
-
     public int getWaterLevel() {
         return waterLevel;
     }
@@ -194,6 +151,20 @@ public final class TrackDocument {
 
     public void setVersionFlags(int versionFlags) {
         this.versionFlags = versionFlags;
+    }
+
+    /** True for a track meant for MTM2, false for one meant for MTM1. Traxx keeps this in the first version flag. */
+    public boolean isMtm2() {
+        return switch (trackOrigin) {
+            case MTM1 -> false;
+            case MTM2 -> true;
+            default -> (versionFlags & VERSION_MTM2_ONLY) != 0;
+        };
+    }
+
+    public void setMtm2(boolean mtm2) {
+        trackOrigin = mtm2 ? TrackOrigin.MTM2 : TrackOrigin.MTM1;
+        versionFlags = mtm2 ? versionFlags | VERSION_MTM2_ONLY : versionFlags & ~VERSION_MTM2_ONLY;
     }
 
     public int getAmbientSound() {
@@ -390,6 +361,16 @@ public final class TrackDocument {
         this.backdrop = backdrop;
     }
 
+    /** The sky's colour at the horizon as RGB, or null where the track does not set it. */
+    public Integer getSkyHorizon() {
+        return skyHorizon;
+    }
+
+    public void setSkyHorizon(Integer skyHorizon) {
+        this.skyHorizon = skyHorizon;
+    }
+
+    /** The picture overhead in a flight level; null with a horizon colour is a night of stars. */
     public TrackTexture getSkyTexture() {
         return skyTexture;
     }
@@ -402,11 +383,25 @@ public final class TrackDocument {
         return groundBoxes;
     }
 
-    /**
-     * Tunnel networks referenced from TV-family levels (parsed from {@code .TNL}).
-     */
-    public List<FlightTunnelLink> getFlightTunnelLinks() {
-        return flightTunnelLinks;
+    /** Where a tunnel's origin is in the view, as an object position; it runs north. The files give no place for it. */
+    public static final int[] TUNNEL_START = {8192, 1024, 700};
+
+    /** The tube of a Terminal Velocity, Fury3 or Hellbender tunnel level, which has no terrain; else null. */
+    public TvTnl.TvTunnel getTunnel() {
+        return tunnel;
+    }
+
+    public void setTunnel(TvTnl.TvTunnel tunnel) {
+        this.tunnel = tunnel;
+    }
+
+    /** The caverns under a Hellbender level, or null. */
+    public HbCavern.HbUnderground getCavern() {
+        return cavern;
+    }
+
+    public void setCavern(HbCavern.HbUnderground cavern) {
+        this.cavern = cavern;
     }
 
     /**
@@ -423,11 +418,11 @@ public final class TrackDocument {
         return flightAuxiliaryResources;
     }
 
-    public List<RaceTrackTexture> getRaceTrackTextures() {
+    public List<TrackTexture> getRaceTrackTextures() {
         return raceTrackTextures;
     }
 
-    public List<RaceTrackSurface> getRaceTrackSurfaces() {
+    public List<CprTrack.CprTrackSurface> getRaceTrackSurfaces() {
         return raceTrackSurfaces;
     }
 

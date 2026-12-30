@@ -1,0 +1,29 @@
+<html><head><title>Terrain</title><style>body{font-family:sans-serif;font-size:12pt;margin:10px 14px} h2{font-size:16pt;color:#000080} p{margin:0 0 9px 0} pre{font-size:11pt} li{margin:0 0 3px 0}</style></head><body>
+<h2>Terrain</h2>
+<p>Enter Terrain Edit mode with the <b>Terrain</b> button in the toolbar.</p>
+<p>As you move the mouse across the world surface, a yellow grid appears to indicate the pending edit operation. The grid indicates how the terrain will change when the operation is applied. To apply the operation, just click the left mouse button or hit &lt;<i>spacebar</i>&gt;.</p>
+<p>You may prefer the wireframe to see the shape of the terrain. The <b>Grid</b> button in the toolbar changes between wires, textures with wires, and textures alone.</p>
+<p>There are 8 tools for the size and shape of the operation, in the side bar:</p>
+<p><img src="platform.png">&nbsp; <b>Platform</b> - this is the default operation, and indicates that a rectangular area will be raised or lowered by a fixed amount.</p>
+<p><img src="hill.png">&nbsp; <b>Hill</b> - a symmetrical bell-shaped hill will be added to the terrain. The height of the peak can be varied, and the shape is stretched depending on the grid width and height.</p>
+<p><img src="ramp.png">&nbsp; <b>Ramp</b> - a slope is added to the terrain. Zero is added at one edge, and the height of the other can be varied.</p>
+<p><img src="mound.png">&nbsp; <b>Mound</b> - similar to Hill, but in one dimension.</p>
+<p><img src="bumps.png">&nbsp; <b>Random noise </b>- used for adding bumpiness to the surface of variable amplitude.</p>
+<p><img src="smooth.png">&nbsp; <b>Smooth</b> - sets each point in the grid to the mean of surrounding values, having the effect of smoothing bumps and transitions.</p>
+<p><img src="plane.png">&nbsp; <b>Plane</b> - sets the terrain to an absolute value (ie not additive like the others). Useful for defining flat areas such as lakes, roadways etc.</p>
+<p><b> Direct keyboard</b> - allows individual terrain points to be modified directly using the keyboard. The S/X keys will modify the terrain in real-time at the point where the mouse is currently located.</p>
+<p>In all but the last two cases, the operation is additive - ie the function is added to the existing terrain. Note that the yellow grid shows how the terrain will look when the operation is performed.</p>
+<p>You can specify positive or negative values in the <b>Altitude</b> box. Specifying a negative value with the Mound function, for example, will create a cut or ditch feature.</p>
+<p>Use the S and X keys (adjacent to A and Z) or [ and ] to modify the <b>Altitude</b> value while editing. S increases it, X decreases it. You can even move the editing location around with the mouse while you change this to see how things will look.</p>
+<p>Altitude values are overlaid on the display, showing what the current altitude is at the edit center-point (grey) and what it will be after the operation in white. Note: in direct keyboard mode, only the current altitude is displayed (which can be useful just for looking around).</p>
+<p>Note that the mouse defines the location where the operation will apply based on where you are pointing on the surface of the existing terrain. A white line is drawn from this point up (or down) to the corresponding point on the yellow grid so you can see whats happening more easily. This also aids in visualising changes in the amplitude value (which is represented directly by the length of the white line).</p>
+<p>The <b>Orientation</b> control is useful for changing the direction of Ramps and Mounds, and for applying non-square operations in any orientation. The &lt;<i>tab</i>&gt; key can be used to cycle through the 8 orientation settings (separated by 45 degrees).</p>
+<p>The <b>Curvature</b> control changes the roundness or sharpness of the Hill, Ramp, Mound and Random noise tools. A high curvature setting gives more sharply-pointed features. The +/- keys can be used to change the curvature value.</p>
+<p><b>tip:</b> Select <b>Copy Terrain as Bitmap</b> and <b>Paste Terrain Bitmap</b> (right-click, or the Edit menu) and you can use any graphics program to edit the terrain.</p>
+<p><b>tip:</b> You can load the terrain RAW file from an existing tracked track into a graphics program (as an 8-bit, grey-scale image) and paste it into <i><b>Traxx</b></i>.</p>
+<p><b>tip:</b> Use the <b>Special/Random Terrain </b>option to generate an initial terrain with hills and valleys. Play with the sliders until you see something you like (see <a href="special.html">Special Functions</a>).</p>
+<p>Areas of terrain can be copied and pasted by right-clicking at the center of the area you want to copy. Select Copy Area from the menu and this will copy the area covered by the (yellow) terrain grid.</p>
+<p><b>tip:</b> Use the Raise/Platform tool (first one) with an altitude of 0 (zero), so you can easily see the covered area that you are going to copy.</p>
+<p><b>Lighting.</b></p>
+<p>See <a href="special.html">Special Functions</a>.</p>
+</body></html>

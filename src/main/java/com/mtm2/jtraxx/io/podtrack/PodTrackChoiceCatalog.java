@@ -43,12 +43,8 @@ final class PodTrackChoiceCatalog {
             }
             return List.copyOf(out);
         }
-        List<PodArchive.Entry> lvlEntries = tvFamilySurfaceLvlEntries(archive);
+        List<PodArchive.Entry> lvlEntries = archive.getEntriesByExtension(".LVL");
         if (lvlEntries.isEmpty()) {
-            if (!archive.getEntriesByExtension(".LVL").isEmpty()) {
-                throw new IOException(
-                        "No surface LVL tracks in POD (only tunnel/interior levels). Tunnel levels are not supported.");
-            }
             throw new IOException("No SIT or LVL tracks found in POD archive: " + podPath);
         }
         List<PodTrackLoader.PodTrackChoice> out = new ArrayList<>(lvlEntries.size());
@@ -56,24 +52,9 @@ final class PodTrackChoiceCatalog {
             PodArchive.Entry entry = lvlEntries.get(i);
             byte[] lvlBytes = archive.getEntryBytes(entry);
             String label = displayNameForLvlEntry(lvlBytes, entry);
-            out.add(new PodTrackLoader.PodTrackChoice(i, entry.name(), label, false));
+            out.add(new PodTrackLoader.PodTrackChoice(i, entry.name(), label, tvFamilyLvlTerrainSlotIsTunnel(lvlBytes)));
         }
         return List.copyOf(out);
-    }
-
-    /**
-     * Returns {@code .LVL} entries suitable as TV-family primary levels: terrain slot line must not reference a
-     * tunnel {@code .TNL} world.
-     */
-    static List<PodArchive.Entry> tvFamilySurfaceLvlEntries(PodArchive archive) {
-        List<PodArchive.Entry> all = archive.getEntriesByExtension(".LVL");
-        List<PodArchive.Entry> out = new ArrayList<>();
-        for (PodArchive.Entry e : all) {
-            if (!tvFamilyLvlTerrainSlotIsTunnel(archive.getEntryBytes(e))) {
-                out.add(e);
-            }
-        }
-        return out;
     }
 
     /**

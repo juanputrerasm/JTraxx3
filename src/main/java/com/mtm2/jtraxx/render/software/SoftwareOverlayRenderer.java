@@ -1,6 +1,5 @@
 package com.mtm2.jtraxx.render.software;
 
-import com.mtm2.jtraxx.domain.track.RaceTrackSurface;
 import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackBoxObjectType;
 import com.mtm2.jtraxx.domain.track.TrackCourse;
@@ -13,6 +12,7 @@ import com.mtm2.jtraxx.render.api.ViewportDefinition;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import openphotex.cpr.CprTrack.CprTrackSurface;
 
 final class SoftwareOverlayRenderer {
     private static final float ALTITUDE_SCALE = 3.0f;
@@ -242,10 +242,10 @@ final class SoftwareOverlayRenderer {
         Map<String, Integer> textureColors =
                 textureSampler.buildRepresentativeTextureColors(document.getTextures(), palette);
         for (int i = 0; i + 1 < document.getRaceTrackSurfaces().size(); i++) {
-            RaceTrackSurface a = document.getRaceTrackSurfaces().get(i);
-            RaceTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
-            float[][] aPts = a.getPoints();
-            float[][] bPts = b.getPoints();
+            CprTrackSurface a = document.getRaceTrackSurfaces().get(i);
+            CprTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
+            double[][] aPts = a.points();
+            double[][] bPts = b.points();
             if (aPts == null || bPts == null) {
                 continue;
             }
@@ -288,10 +288,10 @@ final class SoftwareOverlayRenderer {
         }
         float zBias = 8.0f;
         for (int i = 0; i + 1 < document.getRaceTrackSurfaces().size(); i++) {
-            RaceTrackSurface a = document.getRaceTrackSurfaces().get(i);
-            RaceTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
-            float[][] aPts = a.getPoints();
-            float[][] bPts = b.getPoints();
+            CprTrackSurface a = document.getRaceTrackSurfaces().get(i);
+            CprTrackSurface b = document.getRaceTrackSurfaces().get(i + 1);
+            double[][] aPts = a.points();
+            double[][] bPts = b.points();
             if (aPts == null || bPts == null) {
                 continue;
             }
@@ -424,7 +424,7 @@ final class SoftwareOverlayRenderer {
         drawCenteredText(pixels, width, height, (tipX + leftX + rightX) / 3, (tipY + leftY + rightY) / 3, label, TRUCK_TEXT);
     }
 
-    private Vec3 raceTrackPoint(TrackDocument document, float[] point, float zBias) {
+    private Vec3 raceTrackPoint(TrackDocument document, double[] point, float zBias) {
         if (point == null || point.length < 3) {
             return new Vec3(0, 0, zBias);
         }
@@ -432,7 +432,7 @@ final class SoftwareOverlayRenderer {
         return new Vec3(world[0], world[1], ALTITUDE_SCALE * world[2] + zBias);
     }
 
-    private int[] raceTrackWorldTriplet(TrackDocument document, float[] point) {
+    private int[] raceTrackWorldTriplet(TrackDocument document, double[] point) {
         int wx = 2 * (int) point[0];
         int wy = 2 * (int) point[2];
         if (wx < 0) {
@@ -448,12 +448,12 @@ final class SoftwareOverlayRenderer {
 
     private int raceTrackSegmentColor(
             TrackDocument document,
-            RaceTrackSurface surface,
+            CprTrackSurface surface,
             int segmentIndex,
             Map<String, Integer> textureColors) {
-        int[] textureIndexes = surface.getTextureIndexes();
+        double[] textureIndexes = surface.textureIndexes();
         if (textureIndexes != null && segmentIndex >= 0 && segmentIndex < textureIndexes.length) {
-            int idx = textureIndexes[segmentIndex];
+            int idx = (int) textureIndexes[segmentIndex];
             if (idx >= 0 && idx < document.getRaceTrackTextures().size()) {
                 String name = document.getRaceTrackTextures().get(idx).getName();
                 Integer color = textureColors.get(normalizeName(name));
@@ -462,8 +462,8 @@ final class SoftwareOverlayRenderer {
                 }
             }
         }
-        int[] segmentTypes = surface.getSegmentTypes();
-        int type = (segmentTypes != null && segmentIndex >= 0 && segmentIndex < segmentTypes.length) ? segmentTypes[segmentIndex] : 0;
+        double[] segmentTypes = surface.segmentTypes();
+        int type = (segmentTypes != null && segmentIndex >= 0 && segmentIndex < segmentTypes.length) ? (int) segmentTypes[segmentIndex] : 0;
         return switch (type) {
             case 1 -> 0xFF5C5C62;
             case 2 -> 0xFF8B8B91;

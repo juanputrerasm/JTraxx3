@@ -1,5 +1,10 @@
 # CART Precision Racing POD Notes
 
+> **Current implementation reference:** For the complete CPR `.TRK`/`.TTX` format,
+> cross-section schema, road and wall construction, altitude precision, and MTM2 comparison,
+> see [CART Precision Racing racetrack layer implementation guide](cpr-racetrack-layer-implementation-guide.md).
+> This file records the earlier JTraxx3 investigation and first implementation slice.
+
 ## Laguna Seca sample
 
 Sample inspected:

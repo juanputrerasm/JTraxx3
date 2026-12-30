@@ -1,467 +1,465 @@
 package com.mtm2.jtraxx.ui.dialog;
 
-import com.mtm2.jtraxx.ui.panel.UiImageSupport;
-
 import com.mtm2.jtraxx.domain.track.ArenaParameters;
-import com.mtm2.jtraxx.domain.track.StockAssetNames;
 import com.mtm2.jtraxx.domain.track.TrackDocument;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackOrigin;
-import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
+import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackTexture;
+import com.mtm2.jtraxx.editor.PaletteService;
+import com.mtm2.jtraxx.io.stock.StockAssets;
+import com.mtm2.jtraxx.io.tex.FolderAssets;
+import com.mtm2.jtraxx.prefs.ApplicationPreferences;
 import com.mtm2.jtraxx.ui.TrackRaceTypeUi;
+import com.mtm2.jtraxx.ui.panel.IndexedBitmap;
+import com.mtm2.jtraxx.ui.panel.PictureClipboard;
+import com.mtm2.jtraxx.ui.panel.UiImageSupport;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Frame;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
+import java.awt.GridLayout;
+import java.awt.Image;
 import java.awt.image.BufferedImage;
-import java.io.File;
-import java.util.LinkedHashSet;
-import java.util.Objects;
-import java.util.Set;
-import javax.imageio.ImageIO;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
+/** The parts of a track that are not on the map: its names, pictures, backdrop, sounds, palette and kind of race. */
 public final class TrackComponentsDialog extends JDialog {
-    private static final String NO_BACKDROP = "<none>";
-    private static final int SMALL_WIDTH = 32;
-    private static final int SMALL_HEIGHT = 24;
-    private static final int LARGE_WIDTH = 257;
-    private static final int LARGE_HEIGHT = 210;
+    private static final List<String[]> STOCK_MUSIC = List.of(
+            new String[] {"AZTEC", "Excavation"},
+            new String[] {"BREAK", "B'neck, C98, Torture, Arena, H'cube"},
+            new String[] {"FARM", "Farm Road"},
+            new String[] {"GRAVEX", "Graveyard"},
+            new String[] {"ROCKX", "Heights, Outback, Pyramid"},
+            new String[] {"SCRAP", "Scrapyard"},
+            new String[] {"SPLASH", "Pre-race"},
+            new String[] {"SURF", "Tumbleweed, Sidewinder"},
+            new String[] {"VOODOO", "Voodoo Island"});
+    private static final String MUSIC_FOLDER = "MUSIC\\";
 
     private final TrackDocument document;
-    private final JTextField trackNameField = new JTextField();
-    private final JTextField commentField = new JTextField();
-    private final JTextField paletteField = new JTextField();
-    private final JSpinner waterLevelSpinner = new JSpinner(new SpinnerNumberModel(0, 0, 255, 1));
-    private static final int[] MUSIC_SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 14};
-    private final JComboBox<String> soundThemeCombo = new JComboBox<>(buildMusicComboItems());
-    private final JComboBox<String> backdropCombo;
-    private final JLabel cprRaceTypeLabel = new JLabel("CPR Racetrack");
-    private final JPanel typeRadiosPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-    private final JRadioButton unknownButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.UNKNOWN));
-    private final JRadioButton dragButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.DRAG));
-    private final JRadioButton circuitButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.CIRCUIT));
-    private final JRadioButton rallyButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.RALLY));
-    private final JRadioButton rumbleButton = new JRadioButton(TrackRaceTypeUi.label(TrackType.RUMBLE));
-    private final ButtonGroup typeButtonGroup = new ButtonGroup();
-    private final JLabel smallPreviewLabel = new JLabel("No image", JLabel.CENTER);
-    private final JLabel largePreviewLabel = new JLabel("No image", JLabel.CENTER);
-    private final JLabel musicStatusLabel = new JLabel();
-    private final JButton arenaButton = new JButton("Arena Settings...");
+    private final ApplicationPreferences folders;
     private final boolean editable;
-    private byte[] smallBitmap;
-    private byte[] largeBitmap;
+    private final boolean mtm2;
+
+    private final JTextField trackName;
+    private final JTextField comment;
+    private final PictureField icon;
+    private final PictureField browsePicture;
+    private final JTextField backdropName = new JTextField(12);
+    private final JButton arenaButton = DialogParts.button("Arena...", "Where the arena stands", this::showArena);
+    private final JComboBox<String> soundTheme = new JComboBox<>(StockAssets.SOUND_THEMES.toArray(String[]::new));
+    private final JComboBox<String> palette = new JComboBox<>(StockAssets.PALETTE_NAMES.toArray(String[]::new));
+    private final JSpinner waterLevel;
+    private final JLabel musicLabel = new JLabel();
+    private final Map<TrackType, JRadioButton> types = new EnumMap<>(TrackType.class);
+
+    private final int paletteBefore;
+    private final ArenaParameters arena = new ArenaParameters();
+    private byte[] music;
+    private TrackModel backdrop;
+    /** A backdrop that is loaded brings its textures, which Cancel takes away again. */
+    private final List<TrackTexture> modelTexturesBefore;
     private boolean accepted;
 
-    public TrackComponentsDialog(Frame owner, TrackDocument document, BufferedImage appIcon) {
-        this(owner, document, appIcon, true);
-    }
-
-    public TrackComponentsDialog(Frame owner, TrackDocument document, BufferedImage appIcon, boolean editable) {
+    public TrackComponentsDialog(
+            Frame owner, TrackDocument document, ApplicationPreferences folders, boolean editable) {
         super(owner, "Track Components", true);
         this.document = document;
+        this.folders = folders;
         this.editable = editable;
-        if (appIcon != null) {
-            setIconImage(appIcon);
+        mtm2 = document.isMtm2();
+        trackName = new JTextField(document.getTrackName(), 30);
+        comment = new JTextField(document.getComment(), 30);
+        icon = mtm2
+                ? new PictureField("Icon Bitmap", 32, 24, 2, document.getLargeBitmap(), true)
+                : new PictureField("Zoom Bitmap", 640, 480, 0.4, document.getLargeBitmap(), false);
+        browsePicture = new PictureField("Browse Bitmap", 257, 210, 1, document.getSmallBitmap(), false);
+        waterLevel = new JSpinner(new SpinnerNumberModel(clamp(document.getWaterLevel(), 0, 255), 0, 255, 1));
+        soundTheme.setSelectedIndex(clamp(document.getAmbientSound(), 0, StockAssets.SOUND_THEMES.size() - 1));
+        paletteBefore = StockAssets.paletteNumber(document.getPalette().getActData());
+        if (paletteBefore == StockAssets.CUSTOM_PALETTE) {
+            palette.addItem("Custom");
         }
-        this.backdropCombo = new JComboBox<>(collectBackdropNames(document));
-        typeButtonGroup.add(unknownButton);
-        typeButtonGroup.add(dragButton);
-        typeButtonGroup.add(circuitButton);
-        typeButtonGroup.add(rallyButton);
-        typeButtonGroup.add(rumbleButton);
-        typeRadiosPanel.add(unknownButton);
-        typeRadiosPanel.add(dragButton);
-        typeRadiosPanel.add(circuitButton);
-        typeRadiosPanel.add(rallyButton);
-        typeRadiosPanel.add(rumbleButton);
-        buildUi();
-        loadFromDocument();
-        pack();
-        setResizable(false);
-        setLocationRelativeTo(owner);
+        palette.setSelectedIndex(paletteBefore);
+        music = document.getMusicData();
+        backdrop = document.getBackdrop();
+        modelTexturesBefore = List.copyOf(document.getModelTextures());
+        copy(document.getArena(), arena);
+        backdropName.setEditable(false);
+        showBackdrop();
+        showMusic();
+        DialogParts.finish(this, content(), this::accept, editable);
     }
 
+    /** @return whether the track was changed */
     public boolean showDialog() {
         setVisible(true);
+        if (!accepted) {
+            document.getModelTextures().retainAll(modelTexturesBefore);
+        }
         return accepted;
     }
 
-    private void buildUi() {
-        JPanel content = new JPanel(new BorderLayout(10, 10));
-        content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        content.add(buildFieldsPanel(), BorderLayout.NORTH);
-        content.add(buildBitmapPanel(), BorderLayout.CENTER);
-        content.add(buildOptionsPanel(), BorderLayout.SOUTH);
-        setContentPane(content);
+    private Component content() {
+        DialogParts.Form names = new DialogParts.Form(null).row("Track Name", trackName).row("Comment", comment);
+        JPanel pictures = new JPanel(new BorderLayout(10, 0));
+        pictures.add(icon, BorderLayout.WEST);
+        pictures.add(browsePicture, BorderLayout.CENTER);
+
+        JButton loadBackdrop = DialogParts.button("Load...", "Load a backdrop or arena model", this::loadBackdrop);
+        JButton noBackdrop = DialogParts.button("None", "A track without a backdrop", () -> {
+            backdrop = null;
+            arena.setArena(false);
+            showBackdrop();
+        });
+        JButton stockMusic = DialogParts.button("Stock...", "Choose music of the game", this::chooseStockMusic);
+        JButton loadMusic = DialogParts.button("Load...", mtm2 ? "Load a WAV file" : "Load a MOD file", this::loadMusic);
+        JButton saveMusic = DialogParts.button("Save As...", "Save the music to a file", this::saveMusic);
+        JButton noMusic = DialogParts.button("None", "A track without music", () -> {
+            music = null;
+            showMusic();
+        });
+        DialogParts.Form form = new DialogParts.Form(null)
+                .row("Backdrop", DialogParts.line(backdropName, loadBackdrop, noBackdrop, arenaButton))
+                .row("Sound Theme", soundTheme)
+                .row("Color Palette", palette)
+                .row("Water Level", DialogParts.line(waterLevel))
+                .row("Music", DialogParts.line(stockMusic, loadMusic, saveMusic, noMusic, musicLabel));
+
+        JPanel bottom = new JPanel(new BorderLayout(6, 0));
+        bottom.add(form, BorderLayout.CENTER);
+        bottom.add(typePanel(), BorderLayout.EAST);
+        JPanel content = new JPanel(new BorderLayout(6, 6));
+        content.add(names, BorderLayout.NORTH);
+        content.add(pictures, BorderLayout.CENTER);
+        content.add(bottom, BorderLayout.SOUTH);
+
+        for (JComponent field : List.of(trackName, comment, loadBackdrop, noBackdrop, loadMusic, noMusic)) {
+            field.setEnabled(editable);
+        }
+        for (JComponent field : List.of(soundTheme, palette, waterLevel, stockMusic)) {
+            field.setEnabled(editable && mtm2);
+        }
+        return content;
     }
 
-    private JPanel buildFieldsPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(0, 0, 6, 6);
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        panel.add(new JLabel("Track Name"), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(trackNameField, gbc);
-
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        gbc.weightx = 0.0;
-        panel.add(new JLabel("Comment"), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(commentField, gbc);
+    private JComponent typePanel() {
+        JPanel panel = new JPanel(new GridLayout(0, 1));
+        panel.setBorder(BorderFactory.createTitledBorder("Type"));
+        if (!isMonsterTruckTrack()) {
+            panel.add(new JLabel(TrackRaceTypeUi.displayName(document)));
+            return panel;
+        }
+        ButtonGroup group = new ButtonGroup();
+        for (TrackType type : List.of(TrackType.CIRCUIT, TrackType.RALLY, TrackType.RUMBLE, TrackType.DRAG)) {
+            JRadioButton button = new JRadioButton(TrackRaceTypeUi.label(type), document.getTrackType() == type);
+            button.setEnabled(editable && (mtm2 || type != TrackType.RUMBLE));
+            group.add(button);
+            types.put(type, button);
+            panel.add(button);
+        }
         return panel;
     }
 
-    private JPanel buildBitmapPanel() {
-        JPanel panel = new JPanel(new BorderLayout(10, 0));
-        panel.add(buildPreviewColumn("Icon Bitmap (32x24)", smallPreviewLabel, SMALL_WIDTH, SMALL_HEIGHT, null), BorderLayout.WEST);
-
-        JButton browseButton = new JButton("Browse Bitmap (257x210)");
-        browseButton.addActionListener(event -> chooseBitmap());
-        JButton stockButton = new JButton("Stock Icon...");
-        stockButton.addActionListener(event -> chooseStockIcon());
-        browseButton.setEnabled(editable);
-        stockButton.setEnabled(editable);
-        JPanel right = new JPanel();
-        right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
-        JPanel bitmapButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        bitmapButtons.add(browseButton);
-        bitmapButtons.add(stockButton);
-        bitmapButtons.setAlignmentX(Component.LEFT_ALIGNMENT);
-        right.add(bitmapButtons);
-        right.add(Box.createVerticalStrut(6));
-        JPanel largePanel = buildPreviewColumn(null, largePreviewLabel, LARGE_WIDTH, LARGE_HEIGHT, "No image");
-        largePanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        right.add(largePanel);
-        panel.add(right, BorderLayout.CENTER);
-        return panel;
+    private boolean isMonsterTruckTrack() {
+        return switch (document.getTrackOrigin()) {
+            case CPR, TERMINAL_VELOCITY, HELLBENDER -> false;
+            default -> true;
+        };
     }
 
-    private JPanel buildPreviewColumn(String title, JLabel label, int width, int height, String emptyText) {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        if (title != null) {
-            JLabel titleLabel = new JLabel(title);
-            titleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-            panel.add(titleLabel);
-            panel.add(Box.createVerticalStrut(6));
-        }
-        label.setHorizontalAlignment(JLabel.CENTER);
-        label.setVerticalAlignment(JLabel.CENTER);
-        label.setPreferredSize(new Dimension(width, height));
-        label.setMinimumSize(new Dimension(width, height));
-        label.setMaximumSize(new Dimension(width, height));
-        label.setOpaque(true);
-        label.setBackground(Color.WHITE);
-        label.setBorder(BorderFactory.createLineBorder(Color.GRAY));
-        label.setAlignmentX(Component.CENTER_ALIGNMENT);
-        label.setText(emptyText != null ? emptyText : "No image");
-        panel.add(label);
-        return panel;
-    }
-
-    private JPanel buildOptionsPanel() {
-        JPanel panel = new JPanel(new BorderLayout(0, 10));
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(0, 0, 6, 6);
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        form.add(new JLabel("Backdrop"), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        backdropCombo.setEditable(false);
-        form.add(backdropCombo, gbc);
-
-        gbc.gridx = 2;
-        gbc.weightx = 0.0;
-        form.add(new JLabel("Type"), gbc);
-        gbc.gridx = 3;
-        form.add(buildTypePanel(), gbc);
-
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        form.add(new JLabel("Sound Theme"), gbc);
-        gbc.gridx = 1;
-        form.add(soundThemeCombo, gbc);
-
-        gbc.gridx = 2;
-        form.add(new JLabel("Color Palette"), gbc);
-        gbc.gridx = 3;
-        form.add(paletteField, gbc);
-
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        form.add(new JLabel("Water Level"), gbc);
-        gbc.gridx = 1;
-        form.add(waterLevelSpinner, gbc);
-
-        gbc.gridx = 2;
-        form.add(new JLabel("Music"), gbc);
-        gbc.gridx = 3;
-        form.add(musicStatusLabel, gbc);
-
-        panel.add(form, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        arenaButton.addActionListener(event -> openArenaSettings());
-        arenaButton.setEnabled(editable && document.getTrackOrigin() == TrackOrigin.MTM2);
-        buttons.add(arenaButton);
-        JButton okButton = new JButton("OK");
-        okButton.addActionListener(event -> applyAndClose());
-        okButton.setEnabled(editable);
-        JButton cancelButton = new JButton("Cancel");
-        cancelButton.addActionListener(event -> dispose());
-        buttons.add(okButton);
-        buttons.add(cancelButton);
-        panel.add(buttons, BorderLayout.SOUTH);
-        return panel;
-    }
-
-    private JPanel buildTypePanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        panel.add(cprRaceTypeLabel);
-        panel.add(typeRadiosPanel);
-        return panel;
-    }
-
-    private void loadFromDocument() {
-        trackNameField.setText(Objects.toString(document.getTrackName(), ""));
-        commentField.setText(Objects.toString(document.getComment(), ""));
-        paletteField.setText(Objects.toString(document.getPalette().getName(), ""));
-        waterLevelSpinner.setValue(document.getWaterLevel());
-        soundThemeCombo.setSelectedIndex(slotToComboIndex(document.getAmbientSound()));
-        smallBitmap = document.getSmallBitmap();
-        largeBitmap = document.getLargeBitmap();
-        if (StockIconPickerDialog.isStockIconBlock(smallBitmap)) {
-            String iconName = StockIconPickerDialog.decodeIconName(smallBitmap);
-            smallPreviewLabel.setIcon(null);
-            smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
-        } else {
-            updatePreview(smallPreviewLabel, smallBitmap, SMALL_WIDTH, SMALL_HEIGHT);
-        }
-        updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
-        musicStatusLabel.setText(document.getMusicData() != null && document.getMusicData().length > 0 ? "Embedded" : "None");
-        String backdropName = document.getBackdrop() != null ? document.getBackdrop().getName() : NO_BACKDROP;
-        backdropCombo.setSelectedItem(backdropName != null ? backdropName : NO_BACKDROP);
-        TrackOrigin origin = document.getTrackOrigin();
-        boolean cpr = origin == TrackOrigin.CPR;
-        boolean flight = origin == TrackOrigin.TERMINAL_VELOCITY || origin == TrackOrigin.HELLBENDER;
-        boolean fixedType = cpr || flight;
-        cprRaceTypeLabel.setText(cpr ? "CPR Racetrack" : "Level");
-        cprRaceTypeLabel.setVisible(fixedType);
-        typeRadiosPanel.setVisible(!fixedType);
-        if (!fixedType) {
-            boolean mtm1 = origin == TrackOrigin.MTM1;
-            rumbleButton.setVisible(!mtm1 || document.getTrackType() == TrackType.RUMBLE);
-            switch (document.getTrackType()) {
-                case UNKNOWN -> unknownButton.setSelected(true);
-                case DRAG -> dragButton.setSelected(true);
-                case CIRCUIT -> circuitButton.setSelected(true);
-                case RALLY -> rallyButton.setSelected(true);
-                case RUMBLE -> rumbleButton.setSelected(true);
-            }
-        }
-        trackNameField.setEnabled(editable);
-        commentField.setEnabled(editable);
-        paletteField.setEnabled(editable);
-        waterLevelSpinner.setEnabled(editable);
-        soundThemeCombo.setEnabled(editable);
-        backdropCombo.setEnabled(editable);
-        unknownButton.setEnabled(editable);
-        dragButton.setEnabled(editable);
-        circuitButton.setEnabled(editable);
-        rallyButton.setEnabled(editable);
-        rumbleButton.setEnabled(editable);
-    }
-
-    private void chooseBitmap() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileFilter(new FileNameExtensionFilter("Image files", "bmp", "png", "jpg", "jpeg", "gif", "webp"));
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
-            return;
-        }
-        File selectedFile = chooser.getSelectedFile();
-        try {
-            BufferedImage source = ImageIO.read(selectedFile);
-            if (source == null) {
-                throw new IllegalArgumentException("Unsupported image format");
-            }
-            BufferedImage largeCanvas = UiImageSupport.fitToCanvas(source, LARGE_WIDTH, LARGE_HEIGHT, Color.BLACK);
-            largeBitmap = UiImageSupport.encodePng(largeCanvas);
-            updatePreview(largePreviewLabel, largeBitmap, LARGE_WIDTH, LARGE_HEIGHT);
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Failed to load image:\n" + ex.getMessage(), "Track Components", JOptionPane.ERROR_MESSAGE);
-        }
-    }
-
-    private void chooseStockIcon() {
-        StockIconPickerDialog picker = new StockIconPickerDialog(
-                (java.awt.Frame) getOwner());
-        picker.setVisible(true);
-        byte[] selected = picker.selectedLargeBitmap();
-        if (selected != null) {
-            smallBitmap = selected;
-            String iconName = picker.selectedIconName();
-            smallPreviewLabel.setIcon(null);
-            smallPreviewLabel.setText("<html><center>" + iconName + "</center></html>");
-        }
-    }
-
-    private void updatePreview(JLabel label, byte[] imageData, int width, int height) {
-        BufferedImage image = UiImageSupport.decodeImage(imageData);
-        label.setIcon(UiImageSupport.scaledIcon(image, width, height));
-        label.setText(image == null ? "No image" : "");
-    }
-
-    private void applyAndClose() {
-        String trackName = trackNameField.getText().trim();
-        document.setTrackName(trackName.isEmpty() ? "new track" : trackName);
-        document.setComment(commentField.getText().trim());
-        document.getPalette().setName(blankToNull(paletteField.getText()));
-        document.setWaterLevel(((Number) waterLevelSpinner.getValue()).intValue());
-        document.setAmbientSound(MUSIC_SLOTS[soundThemeCombo.getSelectedIndex()]);
-        document.setSmallBitmap(smallBitmap);
-        document.setLargeBitmap(largeBitmap);
-        TrackOrigin applyOrigin = document.getTrackOrigin();
-        if (applyOrigin != TrackOrigin.CPR
-                && applyOrigin != TrackOrigin.TERMINAL_VELOCITY
-                && applyOrigin != TrackOrigin.HELLBENDER) {
-            document.setTrackType(selectedType());
-        }
-
-        TrackModel previousBackdrop = document.getBackdrop();
-        if (previousBackdrop != null) {
-            previousBackdrop.setBackdrop(false);
-        }
-        String backdropName = Objects.toString(backdropCombo.getSelectedItem(), NO_BACKDROP);
-        if (NO_BACKDROP.equals(backdropName)) {
-            document.setBackdrop(null);
-        } else {
-            TrackModel backdrop = findModelByName(backdropName);
-            if (backdrop != null) {
-                backdrop.setBackdrop(true);
-                document.setBackdrop(backdrop);
-            }
-        }
-
+    private void accept() {
         accepted = true;
+        document.setTrackName(trackName.getText());
+        document.setComment(comment.getText());
+        types.forEach((type, button) -> {
+            if (button.isSelected()) {
+                document.setTrackType(type);
+            }
+        });
+        if (mtm2) {
+            document.setWaterLevel((Integer) waterLevel.getValue());
+            document.setAmbientSound(soundTheme.getSelectedIndex());
+        }
+        document.setLargeBitmap(icon.file);
+        document.setSmallBitmap(browsePicture.file);
+        document.setMusicData(music);
+        copy(arena, document.getArena());
+        if (backdrop != document.getBackdrop()) {
+            document.setBackdrop(backdrop);
+        }
+        int chosen = palette.getSelectedIndex();
+        if (chosen != paletteBefore && chosen < StockAssets.CUSTOM_PALETTE) {
+            PaletteService.selectStock(document, chosen);
+        }
         dispose();
     }
 
-    private void openArenaSettings() {
-        if (document.getTrackOrigin() != TrackOrigin.MTM2) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Arena settings are only available for MTM2 tracks.",
-                    "Track Components",
-                    JOptionPane.INFORMATION_MESSAGE);
+    // Backdrop
+
+    private void loadBackdrop() {
+        Path folder = folders.modelsFolder();
+        JFileChooser chooser = DialogParts.chooser(folder, "Load backdrop BIN file", "BIN files (*.bin)", "bin");
+        JCheckBox isArena = new JCheckBox("Arena");
+        isArena.setToolTipText("The model stands on the map instead of around it");
+        chooser.setAccessory(isArena);
+        String[] usual = usualBackdrops(folder);
+        if (usual.length > 0) {
+            JComboBox<String> list = new JComboBox<>(usual);
+            list.setToolTipText("Files whose names look like a backdrop or an arena");
+            list.addActionListener(
+                    event -> chooser.setSelectedFile(folder.resolve(list.getSelectedItem().toString()).toFile()));
+            chooser.setAccessory(new DialogParts.Form(null).row(isArena).row(list));
+        }
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
-        ArenaParameters arena = document.getArena();
-        ArenaPropertiesDialog dlg = new ArenaPropertiesDialog(
-                (java.awt.Frame) getOwner(), arena, true);
-        if (dlg.showDialog()) {
-            dlg.applyTo(arena);
+        List<String> missing = new ArrayList<>();
+        TrackModel model = FolderAssets.readModel(
+                document, chooser.getSelectedFile().toPath(), folders.artFolder(), missing);
+        if (model.getVertices().isEmpty()) {
+            DialogParts.complain(this, "Bad Backdrop", "Error loading backdrop model.");
+            return;
+        }
+        if (!missing.isEmpty()) {
+            DialogParts.complain(this, "Backdrop", "These files are missing or cannot be read:\n\n"
+                    + String.join("\n", missing));
+        }
+        model.setBackdrop(true);
+        backdrop = model;
+        arena.setArena(isArena.isSelected());
+        showBackdrop();
+    }
+
+    /** What Traxx lists first: {@code *drop*; *drp*; *fixd*; arena*}. */
+    private static String[] usualBackdrops(Path folder) {
+        if (folder == null || !Files.isDirectory(folder)) {
+            return new String[0];
+        }
+        try (Stream<Path> files = Files.list(folder)) {
+            return files.map(file -> file.getFileName().toString())
+                    .filter(name -> name.toLowerCase().matches("(.*(drop|drp|fixd).*|arena.*)\\.bin"))
+                    .sorted(String.CASE_INSENSITIVE_ORDER).toArray(String[]::new);
+        } catch (IOException e) {
+            return new String[0];
         }
     }
 
-    private TrackType selectedType() {
-        if (unknownButton.isSelected()) {
-            return TrackType.UNKNOWN;
-        }
-        if (dragButton.isSelected()) {
-            return TrackType.DRAG;
-        }
-        if (rallyButton.isSelected()) {
-            return TrackType.RALLY;
-        }
-        if (rumbleButton.isSelected()) {
-            return TrackType.RUMBLE;
-        }
-        return TrackType.CIRCUIT;
+    private void showBackdrop() {
+        backdropName.setText(backdrop == null ? "" : TrackDocument.modelBasenameKey(backdrop.getName()));
+        arenaButton.setEnabled(backdrop != null && arena.isArena());
     }
 
-    private TrackModel findModelByName(String name) {
-        if (document.getBackdrop() != null && name.equalsIgnoreCase(Objects.toString(document.getBackdrop().getName(), ""))) {
-            return document.getBackdrop();
+    private void showArena() {
+        ArenaPropertiesDialog dialog = new ArenaPropertiesDialog(this, arena, editable);
+        if (dialog.showDialog()) {
+            dialog.applyTo(arena);
         }
-        for (TrackModel model : document.getModels()) {
-            if (name.equalsIgnoreCase(Objects.toString(model.getName(), ""))) {
-                return model;
+    }
+
+    private static void copy(ArenaParameters from, ArenaParameters to) {
+        to.setArena(from.isArena());
+        to.setX(from.getX());
+        to.setY(from.getY());
+        to.setSx(from.getSx());
+        to.setSy(from.getSy());
+        to.setAnchorX(from.getAnchorX());
+        to.setAnchorY(from.getAnchorY());
+    }
+
+    // Music
+
+    private void showMusic() {
+        if (music == null || music.length == 0) {
+            musicLabel.setText("none");
+        } else {
+            String name = stockMusicName();
+            musicLabel.setText(name != null ? name : (mtm2 ? "WAV, " : "MOD, ") + music.length / 1024 + " KB");
+        }
+    }
+
+    /** The name of the game's music; null for the track's own. */
+    private String stockMusicName() {
+        if (music == null) {
+            return null;
+        }
+        String text = new String(music, 0, Math.min(32, music.length), StandardCharsets.ISO_8859_1);
+        if (!text.startsWith("MUSIC") || text.length() <= MUSIC_FOLDER.length()) {
+            return null;
+        }
+        return text.substring(MUSIC_FOLDER.length()).split("[.\0]")[0];
+    }
+
+    private void chooseStockMusic() {
+        String name = stockMusicName();
+        String chosen = new StockListDialog(this, "Stock Music", STOCK_MUSIC, name != null ? name : "BREAK").choose();
+        if (chosen != null) {
+            music = Arrays.copyOf((MUSIC_FOLDER + chosen + ".WAV").getBytes(StandardCharsets.US_ASCII), 20);
+            showMusic();
+        }
+    }
+
+    private void loadMusic() {
+        Path path = mtm2
+                ? DialogParts.open(this, folders.soundFolder(), "Load music WAV file", "Music WAV files (*.wav)", "wav")
+                : DialogParts.open(this, folders.soundFolder(), "Load music MOD file", "Music MOD files (*.mod)", "mod");
+        if (path != null) {
+            try {
+                music = Files.readAllBytes(path);
+                showMusic();
+            } catch (IOException e) {
+                DialogParts.complain(this, "Music", "Cannot read " + path + ":\n" + e.getMessage());
             }
         }
-        return null;
     }
 
-    private static String[] collectBackdropNames(TrackDocument document) {
-        Set<String> names = new LinkedHashSet<>();
-        names.add(NO_BACKDROP);
-        if (document.getBackdrop() != null && document.getBackdrop().getName() != null && !document.getBackdrop().getName().isBlank()) {
-            names.add(document.getBackdrop().getName());
+    private void saveMusic() {
+        if (music == null || stockMusicName() != null) {
+            DialogParts.complain(this, "Music", "The track has no music of its own to save.");
+            return;
         }
-        for (TrackModel model : document.getModels()) {
-            if (model.getName() != null && !model.getName().isBlank()) {
-                names.add(model.getName());
+        String extension = music[0] == 'R' && music[1] == 'I' ? "wav" : "mod";
+        write(DialogParts.save(
+                this, folders.soundFolder(), "Save music file", "Music (*." + extension + ")", extension), music);
+    }
+
+    private void write(Path path, byte[] data) {
+        if (path != null) {
+            try {
+                Files.write(path, data);
+            } catch (IOException e) {
+                DialogParts.complain(this, getTitle(), "Cannot write " + path + ":\n" + e.getMessage());
             }
         }
-        return names.toArray(String[]::new);
     }
 
-    private static String blankToNull(String value) {
-        String trimmed = value != null ? value.trim() : "";
-        return trimmed.isEmpty() ? null : trimmed;
+    private static int clamp(int value, int least, int most) {
+        return Math.max(least, Math.min(most, value));
     }
 
-    private static String[] buildMusicComboItems() {
-        String[] items = new String[MUSIC_SLOTS.length];
-        for (int i = 0; i < MUSIC_SLOTS.length; i++) {
-            items[i] = StockAssetNames.musicName(MUSIC_SLOTS[i]);
+    /** A picture of the game's menus with buttons to change it. */
+    private final class PictureField extends JPanel {
+        private final int width;
+        private final int height;
+        private final double scale;
+        private final JLabel view = new JLabel();
+        private byte[] file;
+
+        PictureField(String title, int width, int height, double scale, byte[] file, boolean hasStock) {
+            super(new BorderLayout(4, 4));
+            this.width = width;
+            this.height = height;
+            this.scale = scale;
+            this.file = file;
+            view.setHorizontalAlignment(JLabel.CENTER);
+            add(view, BorderLayout.CENTER);
+            List<JButton> buttons = new ArrayList<>(List.of(
+                    DialogParts.button("Load...", "Load a picture", this::load),
+                    DialogParts.button("Paste", "Take the picture on the clipboard", this::paste)));
+            if (hasStock) {
+                buttons.add(DialogParts.button("Stock...", "Choose an icon of the game", this::chooseStock));
+            }
+            buttons.forEach(button -> button.setEnabled(editable));
+            buttons.add(DialogParts.button("Copy", "Put the picture on the clipboard", this::copy));
+            buttons.add(DialogParts.button("Save As...", "Save the picture to a file", this::save));
+            JPanel grid = new JPanel(new GridLayout(0, hasStock ? 1 : 4, 2, 2));
+            buttons.forEach(grid::add);
+            add(grid, BorderLayout.SOUTH);
+            show(file);
+            DialogParts.titled(this, title + " (" + width + "x" + height + ")");
         }
-        return items;
-    }
 
-    private static int slotToComboIndex(int slot) {
-        for (int i = 0; i < MUSIC_SLOTS.length; i++) {
-            if (MUSIC_SLOTS[i] == slot) {
-                return i;
+        private BufferedImage picture() {
+            BufferedImage stock = StockIconPickerDialog.picture(file);
+            return stock != null ? stock : UiImageSupport.decodeImage(file);
+        }
+
+        private void show(byte[] newFile) {
+            file = newFile;
+            BufferedImage picture = picture();
+            view.setText(picture == null ? "none" : null);
+            view.setIcon(picture == null ? null : new ImageIcon(picture.getScaledInstance(
+                    (int) (width * scale), (int) (height * scale), scale < 1 ? Image.SCALE_SMOOTH : Image.SCALE_FAST)));
+        }
+
+        /** Keeps a bitmap the game can show as it is, whatever its size, as Traxx does; makes one of the rest. */
+        private void take(BufferedImage picture) {
+            show(IndexedBitmap.from(picture, width, height));
+        }
+
+        private void load() {
+            Path path = DialogParts.open(
+                    this, null, "Load bitmap file", "Pictures (*.bmp, *.png, *.jpg, *.gif)", "bmp", "png", "jpg", "jpeg", "gif");
+            if (path == null) {
+                return;
+            }
+            try {
+                byte[] data = Files.readAllBytes(path);
+                BufferedImage picture = UiImageSupport.decodeImage(data);
+                if (picture == null) {
+                    DialogParts.complain(this, "Load bitmap file", path.getFileName() + " is not a picture that can be read.");
+                } else if (IndexedBitmap.isUsable(data)) {
+                    show(data);
+                } else {
+                    take(picture);
+                }
+            } catch (IOException e) {
+                DialogParts.complain(this, "Load bitmap file", "Cannot read " + path + ":\n" + e.getMessage());
             }
         }
-        return MUSIC_SLOTS.length - 1; // default to last entry (None / slot 14)
+
+        private void paste() {
+            BufferedImage picture = PictureClipboard.get();
+            if (picture == null) {
+                DialogParts.complain(this, "Paste", "There is no picture on the clipboard.");
+            } else {
+                take(picture);
+            }
+        }
+
+        private void copy() {
+            BufferedImage picture = picture();
+            if (picture != null) {
+                PictureClipboard.put(picture);
+            }
+        }
+
+        private void save() {
+            if (file == null || StockIconPickerDialog.picture(file) != null) {
+                DialogParts.complain(this, "Save bitmap file", "The track has no picture of its own to save.");
+            } else {
+                write(DialogParts.save(this, null, "Save bitmap file", "Bitmap files (*.bmp)", "bmp"), file);
+            }
+        }
+
+        private void chooseStock() {
+            byte[] chosen = new StockIconPickerDialog(TrackComponentsDialog.this).choose();
+            if (chosen != null) {
+                show(chosen);
+            }
+        }
     }
 }
-
-
-
-

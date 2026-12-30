@@ -1,633 +1,158 @@
 package com.mtm2.jtraxx.io.sit;
 
-import com.mtm2.jtraxx.domain.track.TrackTerrain;
-import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.LoadProgressListener;
+import com.mtm2.jtraxx.app.TrackLoadPolicy;
 import com.mtm2.jtraxx.app.TrackLoadResult;
-import com.mtm2.jtraxx.domain.track.TrackDocument;
-import com.mtm2.jtraxx.io.sit.SitTrackOriginDetector;
 import com.mtm2.jtraxx.domain.track.TrackBox;
-import com.mtm2.jtraxx.domain.track.TrackCourse;
-import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
-import com.mtm2.jtraxx.domain.track.TrackGroundBox;
+import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
-import com.mtm2.jtraxx.domain.track.TrackTruck;
-import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
-import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
-import java.io.EOFException;
+import com.mtm2.jtraxx.io.raw.GroundBoxLayerLoader;
+import com.mtm2.jtraxx.io.stock.StockAssets;
+import com.mtm2.jtraxx.io.tex.FolderAssets;
+import com.mtm2.jtraxx.io.tex.TexTextureListLoader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
+import java.util.stream.Stream;
+import openphotex.mtm.SitFile;
 
 /**
- * Loads TrackEd text `.SIT` tracks that reference sibling LEVELS and DATA folders.
+ * Traxx's Clone SIT: makes a new editable track from a track's loose files. The copy gets a "2" after its name and file
+ * names, the game's default palette, and no arena, backdrop or music.
  */
 public final class TrackEdSitLoader {
-    private static final int TERRAIN_SIZE = 256 * 256;
-    private static final int LEGACY_PALETTE_SIZE = 256 * 3;
-    private static final byte[][] MTM2_SYSTEM_PAL_RGB = {
-            {(byte) 224, (byte) 224, (byte) 224},
-            {(byte) 160, (byte) 160, (byte) 164},
-            {(byte) 128, (byte) 128, (byte) 128},
-            {(byte) 255, 0, 0},
-            {0, (byte) 255, 0},
-            {(byte) 255, (byte) 255, 0},
-            {0, 0, (byte) 255},
-            {(byte) 255, 0, (byte) 255},
-            {0, (byte) 255, (byte) 255},
-            {(byte) 255, (byte) 255, (byte) 255},
-    };
+    private static final int NAME_LENGTH = 31;
+    /** The height Traxx gives a cloned object with a model. */
+    private static final int MODEL_HEIGHT = 64;
 
     private final LoadProgressListener progressListener;
+    private final Path artFolder;
+    private final Path modelsFolder;
 
-    public TrackEdSitLoader() {
-        this(LoadProgressListener.NONE);
-    }
-
-    public TrackEdSitLoader(LoadProgressListener progressListener) {
+    /** @param artFolder where the textures are, or null for the one beside the track; {@code modelsFolder} likewise */
+    public TrackEdSitLoader(LoadProgressListener progressListener, Path artFolder, Path modelsFolder) {
         this.progressListener = progressListener != null ? progressListener : LoadProgressListener.NONE;
+        this.artFolder = artFolder;
+        this.modelsFolder = modelsFolder;
     }
 
     public TrackLoadResult loadWithReport(Path sitPath) throws IOException {
         progress("Reading SIT file", 5);
-        byte[] sitBytes = Files.readAllBytes(sitPath);
-        if (indexOfTraxxBinary(sitBytes) >= 0) {
-            throw new IOException("This SIT contains an embedded Traxx binary payload; open the exported TXX/POD instead.");
+        SitFile.MtmSit sit = SitFile.parseMtmSit(Files.readAllBytes(sitPath), sitPath.getFileName().toString());
+        if (sit.trackName() == null) {
+            throw new IOException("Error in SIT file: it has no track name.");
         }
-
-        Path root = resolveTrackedRoot(sitPath);
+        Path root = root(sitPath);
         TrackDocument document = new TrackDocument();
         document.setSourceName(sitPath.getFileName().toString());
-        document.setTrackOrigin(SitTrackOriginDetector.fromSitLines(iso8859Lines(sitBytes)));
-        document.setVersionFlags(document.getVersionFlags() | 0x00000001);
-        List<String> warnings = new ArrayList<>();
+        document.setMtm2(true);
+        document.setTrackOrigin(TrackDocument.TrackOrigin.MTM2);
+        document.setPrefix(SitDocumentMapper.prefix(sit.lvlName(), 7) + "2");
+        document.getPalette().setActData(StockAssets.palette(0));
+        document.setFogMap(StockAssets.farmRoadFogMap());
+        document.setSmallBitmap(StockAssets.browsePicture());
+        document.setLargeBitmap(StockAssets.icon());
 
-        try (BufferedReader sit = new BufferedReader(new InputStreamReader(
-                new ByteArrayInputStream(sitBytes), StandardCharsets.ISO_8859_1))) {
-            String lvlFile = readLine(sit).trim();
-            if (lvlFile.isBlank()) {
-                throw new IOException("SIT is missing the LVL filename on the first line.");
-            }
-            document.setPrefix(prefixFromLvlFileName(lvlFile));
-            progress("Reading LVL file", 15);
-            loadLvl(root, lvlFile, document, warnings);
-            progress("Reading SIT metadata", 55);
-            parseSitTail(sit, document);
-            padTrucks(document);
+        progress("Reading level files", 15);
+        level(document, root, sit.lvlName());
+
+        progress("Reading trucks, objects and courses", 60);
+        SitDocumentMapper.header(document, sit);
+        String name = document.getTrackName();
+        document.setTrackName(name.substring(0, Math.min(NAME_LENGTH - 1, name.length())) + "2");
+        SitDocumentMapper.trucks(document, sit.trucks());
+        SitDocumentMapper.boxes(document, sit, MODEL_HEIGHT);
+        SitDocumentMapper.groundHeights(document);
+        SitDocumentMapper.courses(document, sit);
+        for (TrackBox box : document.getBoxes()) {
+            addModel(document, box.getModelName());
+            addModel(document, box.getCrushName());
         }
-        progress("SIT track loaded", 95);
-        return new TrackLoadResult(
+        List<String> missing = FolderAssets.load(
                 document,
-                warnings,
-                TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.SIT));
+                artFolder != null ? artFolder : resolve(root, "ART"),
+                modelsFolder != null ? modelsFolder : resolve(root, "MODELS"),
+                progressListener);
+        progress("SIT track loaded", 95);
+        return new TrackLoadResult(document, missing, TrackLoadPolicy.editable(TrackLoadPolicy.SourceKind.SIT));
     }
 
-    public static Path resolveTrackedRoot(Path sitPath) throws IOException {
-        Path cur = sitPath.toAbsolutePath().normalize().getParent();
-        while (cur != null) {
-            if (Files.isDirectory(cur.resolve("LEVELS")) && Files.isDirectory(cur.resolve("DATA"))) {
-                return cur;
-            }
-            cur = cur.getParent();
-        }
-        throw new IOException("Could not find LEVELS and DATA folders above " + sitPath);
-    }
-
-    private void loadLvl(Path root, String lvlFile, TrackDocument document, List<String> warnings) throws IOException {
-        Path lvlPath = resolveCaseTolerant(root.resolve("LEVELS"), lvlFile);
-        if (!Files.isRegularFile(lvlPath)) {
-            throw new IOException("LEVELS file not found: " + lvlPath);
-        }
-        try (BufferedReader lvl = Files.newBufferedReader(lvlPath, StandardCharsets.ISO_8859_1)) {
-            readLine(lvl);
-            readLine(lvl);
-            String rawFile = upper(readLine(lvl));
-            readTerrainPayload(root.resolve("DATA"), rawFile, document, warnings);
-
-            String clrFile = upper(readLine(lvl));
-            Path clrPath = resolveCaseTolerant(root.resolve("DATA"), clrFile);
-            document.getTerrain().setClrName(clrFile);
-            document.getTerrain().setClrData(trimPayload(Files.readAllBytes(clrPath), TERRAIN_SIZE * 2, "CLR", clrPath));
-
-            String actFile = upper(readLine(lvl));
-            Path actPath = resolveCaseTolerant(root.resolve("DATA"), actFile);
-            if (Files.isRegularFile(actPath)) {
-                byte[] act = Arrays.copyOf(Files.readAllBytes(actPath), LEGACY_PALETTE_SIZE);
-                applyMtm2SystemPaletteSlots(act);
-                document.getPalette().setName(actFile);
-                document.getPalette().setActData(act);
-            } else {
-                warnings.add("DATA\\" + actFile);
-            }
-
-            String texFile = upper(readLine(lvl));
-            readTexFile(root.resolve("DATA"), texFile, document, warnings);
-
-            for (int i = 0; i < 8; i++) {
-                readLine(lvl);
-            }
-            String musicOrFogLine = readLine(lvl);
-            String fogLine = readLine(lvl);
-            String lteFile = upper(readLine(lvl));
-            readOptionalBlob(root.resolve("DATA"), musicOrFogLine, document::setMusicData, warnings);
-            readOptionalBlob(root.resolve("DATA"), fogLine, document::setFogFog, warnings);
-            Path ltePath = resolveCaseTolerant(root.resolve("DATA"), lteFile);
-            document.getTerrain().setLteName(lteFile);
-            document.getTerrain().setLteData(trimPayload(Files.readAllBytes(ltePath), TERRAIN_SIZE * 7, "LTE", ltePath));
-            TrackTerrain.applyBlobInference(
-                    document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
-
-            document.setSunVector(parseIntegerTriplet(readLine(lvl), document.getSunVector()));
-            document.setShadowIntensity(atoiFirst(readLine(lvl)));
-            document.setSunPosition(parseIntegerTriplet(readLine(lvl), document.getSunPosition()));
-            document.setSunIntensity(atoiFirst(readLine(lvl)));
-            document.setLevelValue(atoiFirst(readLine(lvl)));
-
-            String maybeWater = lvl.readLine();
-            while (maybeWater != null) {
-                if ("!waterHeight".equals(maybeWater.trim())) {
-                    document.setWaterLevel(atoiFirst(readLine(lvl)) / 4);
-                    break;
-                }
-                maybeWater = lvl.readLine();
-            }
+    private static void addModel(TrackDocument document, String name) {
+        if (name != null && !name.isBlank()) {
+            TrackModel model = document.getOrCreateModel(name);
+            model.setName("MODELS\\" + TrackDocument.modelBasenameKey(name));
         }
     }
 
-    private void readTerrainPayload(Path dataFolder, String rawFile, TrackDocument document, List<String> warnings)
-            throws IOException {
-        Path rawPath = resolveCaseTolerant(dataFolder, rawFile);
-        document.getTerrain().setRawName(rawFile);
-        document.getTerrain().setRawData(trimPayload(Files.readAllBytes(rawPath), TERRAIN_SIZE, "RAW", rawPath));
+    private static Path root(Path sitPath) throws IOException {
+        for (Path folder = sitPath.toAbsolutePath().normalize().getParent(); folder != null; folder = folder.getParent()) {
+            if (Files.isDirectory(resolve(folder, "LEVELS")) && Files.isDirectory(resolve(folder, "DATA"))) {
+                return folder;
+            }
+        }
+        throw new IOException("SIT not in its proper location: there are no LEVELS and DATA folders above " + sitPath);
+    }
 
-        String stem = stripExtension(rawFile);
-        Path ra0Path = resolveCaseTolerant(dataFolder, stem + ".RA0");
-        Path ra1Path = resolveCaseTolerant(dataFolder, stem + ".RA1");
-        Path cl0Path = resolveCaseTolerant(dataFolder, stem + ".CL0");
-        if (Files.isRegularFile(ra0Path) && Files.isRegularFile(ra1Path) && Files.isRegularFile(cl0Path)) {
-            rebuildGroundBoxes(
-                    document,
-                    trimPayload(Files.readAllBytes(ra0Path), TERRAIN_SIZE, "RA0", ra0Path),
-                    trimPayload(Files.readAllBytes(ra1Path), TERRAIN_SIZE, "RA1", ra1Path),
-                    trimPayload(Files.readAllBytes(cl0Path), TERRAIN_SIZE * 12, "CL0", cl0Path));
-        } else {
-            warnings.add("DATA\\" + stem + ".RA0/.RA1/.CL0");
+    private static void level(TrackDocument document, Path root, String lvlName) throws IOException {
+        SitFile.MtmLvl lvl = SitFile.parseMtmLvl(read(root, "LEVELS", lvlName));
+        if (lvl == null) {
+            throw new IOException("Error in LVL file " + lvlName);
+        }
+        TrackTerrain terrain = document.getTerrain();
+        terrain.setRawName(lvl.rawName());
+        terrain.setRawData(read(root, "DATA", lvl.rawName()));
+        terrain.setClrName(lvl.clrName());
+        terrain.setClrData(read(root, "DATA", lvl.clrName()));
+        terrain.setLteName(lvl.lteName());
+        terrain.setLteData(read(root, "DATA", lvl.lteName()));
+        TrackTerrain.applyBlobInference(terrain, terrain.getClrData(), terrain.getLteData());
+        if (terrain.getGridSize() != 256 || terrain.getRawBytesPerCell() != 1) {
+            throw new IOException(lvl.rawName() + " is not a terrain of 256 by 256 cells");
+        }
+        String stem = lvl.rawName().substring(0, Math.max(0, lvl.rawName().lastIndexOf('.')));
+        GroundBoxLayerLoader.apply(document,
+                read(root, "DATA", stem + ".RA0"), read(root, "DATA", stem + ".RA1"), read(root, "DATA", stem + ".CL0"));
+
+        for (String name : SitFile.parseTexList(read(root, "DATA", lvl.texName()))) {
+            TrackTexture texture = new TrackTexture();
+            texture.setName("ART\\" + TrackDocument.modelBasenameKey(name));
+            texture.setWidth(64);
+            texture.setHeight(64);
+            document.getTextures().add(texture);
+        }
+        String texStem = lvl.texName().substring(0, Math.max(0, lvl.texName().lastIndexOf('.')));
+        TexTextureListLoader.applyTypes(document, read(root, "DATA", texStem + ".TTY"));
+        // Traxx reads the level's light and leaves it out; only the water comes along.
+        if (lvl.waterHeight() != null) {
+            document.setWaterLevel(lvl.waterHeight().intValue() / 4);
         }
     }
 
-    private void readTexFile(Path dataFolder, String texFile, TrackDocument document, List<String> warnings)
-            throws IOException {
-        Path texPath = resolveCaseTolerant(dataFolder, texFile);
-        if (!Files.isRegularFile(texPath)) {
-            warnings.add("DATA\\" + texFile);
-            return;
+    private static byte[] read(Path root, String folder, String name) throws IOException {
+        Path path = name == null ? null : resolve(resolve(root, folder), TrackDocument.modelBasenameKey(name));
+        if (path == null || !Files.isRegularFile(path)) {
+            throw new IOException("Can't open " + folder + "\\" + name);
         }
-        try (BufferedReader tex = Files.newBufferedReader(texPath, StandardCharsets.ISO_8859_1)) {
-            int count = atoiFirst(readLine(tex));
-            for (int i = 0; i < count; i++) {
-                TrackTexture texture = new TrackTexture();
-                texture.setName(upper(readLine(tex)).trim());
-                texture.setWidth(64);
-                texture.setHeight(64);
-                document.getTextures().add(texture);
-            }
-        }
-
-        Path ttyPath = resolveCaseTolerant(dataFolder, replaceExtension(texFile, ".TTY"));
-        if (!Files.isRegularFile(ttyPath)) {
-            warnings.add("DATA\\" + replaceExtension(texFile, ".TTY"));
-            return;
-        }
-        try (BufferedReader tty = Files.newBufferedReader(ttyPath, StandardCharsets.ISO_8859_1)) {
-            int count = atoiFirst(readLine(tty));
-            for (int i = 0; i < count; i++) {
-                String line = upper(readLine(tty));
-                int comma = line.indexOf(',');
-                if (comma < 0) {
-                    continue;
-                }
-                String name = line.substring(0, comma).trim();
-                int value = atoiFirst(line.substring(comma + 1));
-                findTexture(document, name).ifPresent(texture -> {
-                    texture.setType(value / 100);
-                    texture.setDepth(value % 100);
-                });
-            }
-        }
+        return Files.readAllBytes(path);
     }
 
-    private void parseSitTail(BufferedReader sit, TrackDocument document) throws IOException {
-        readUntilLineIs(sit, "!Race Track Name");
-        document.setTrackName(applyTrackNameSuffix(readLine(sit)));
-
-        readUntilLineIs(sit, "Race Track Locale");
-        document.setLocaleName(readLine(sit).trim());
-
-        readUntilLineIs(sit, "Track Race Type");
-        document.setTrackType(TrackType.fromLegacyValue(atoiFirst(readLine(sit))));
-
-        while (true) {
-            String line = readLine(sit);
-            if ("*** Your Truck (Not used anymore) ***".equals(line)) {
-                break;
-            }
-            if ("!ambient sound,track length,weather mask".equals(line)) {
-                String value = readLine(sit);
-                document.setAmbientSound(atoiFirst(value));
-                String[] parts = value.split(",");
-                if (parts.length >= 3) {
-                    document.setWeatherMask(atoiFirst(parts[2]));
-                }
-            }
-        }
-
-        document.getTrucks().clear();
-        document.getTrucks().add(readTruckSlot(sit, false));
-
-        readUntilLineIs(sit, "*** Vehicles ***");
-        int vehicleCount = atoiFirst(readLine(sit));
-        for (int i = 0; i < vehicleCount; i++) {
-            skipStarSeparator(sit);
-            document.getTrucks().add(readTruckSlot(sit, true));
-        }
-
-        readUntilLineIs(sit, "*** Boxes ***");
-        parseBoxes(sit, document);
-        readUntilLineIs(sit, "*** Course ***");
-        readLine(sit);
-        int mainSegments = atoiFirst(readLine(sit));
-        parseCourseSegments(sit, document.getPrimaryCourse(), mainSegments);
-
-        if (readUntilLineIsOptional(sit, "@*********** Extended Course Definitions *************")) {
-            int extendedCount = Math.min(4, atoiFirst(readLine(sit)));
-            for (int i = 0; i < extendedCount; i++) {
-                readLine(sit);
-                int segmentCount = atoiFirst(readLine(sit));
-                if (segmentCount > 0) {
-                    TrackCourse course = new TrackCourse();
-                    parseCourseSegments(sit, course, segmentCount);
-                    document.getExtendedCourses().add(course);
-                }
-            }
-        }
-
-        if (readUntilLineIsOptional(sit, "*** Stadium ***")) {
-            readLine(sit);
-            String arena = readLine(sit).trim();
-            String[] parts = arena.split(",");
-            if (parts.length >= 4) {
-                document.getArena().setArena(true);
-                document.getArena().setX(atoiFirst(parts[0]));
-                document.getArena().setY(atoiFirst(parts[1]));
-                document.getArena().setSx(atoiFirst(parts[2]));
-                document.getArena().setSy(atoiFirst(parts[3]));
-            }
-        }
-    }
-
-    private void parseBoxes(BufferedReader sit, TrackDocument document) throws IOException {
-        int count = atoiFirst(readLine(sit));
-        int checkpoint = 0;
-        document.getBoxes().clear();
-        for (int i = 0; i < count; i++) {
-            skipStarSeparator(sit);
-            readLine(sit);
-            int[] position = parseLegacyIpos(readLine(sit));
-            readLine(sit);
-            float[] angles = parseTripleFloat(readLine(sit));
-            String dimensionKind = readLine(sit).trim();
-            int length = 64;
-            int width = 64;
-            int height = 64;
-            String modelName = "";
-            if ("model".equalsIgnoreCase(dimensionKind)) {
-                modelName = upper(readLine(sit)).trim();
-            } else if ("length,width,height".equalsIgnoreCase(dimensionKind)) {
-                readLine(sit);
-                int[] dimensions = parseTripleInt(readLine(sit));
-                length = dimensions[0];
-                width = dimensions[1];
-                height = dimensions[2];
-            } else {
-                readLine(sit);
-            }
-            readLine(sit);
-            float mass = parseFloat(readLine(sit));
-            readLine(sit);
-            float[] bvel = parseTripleFloat(readLine(sit));
-            readLine(sit);
-            float[] pqr = parseTripleFloat(readLine(sit));
-            readLine(sit);
-            String typeFlags = readLine(sit);
-            int type = atoiFirst(typeFlags);
-            int flags = atoiSecondCommaInt(typeFlags);
-            readLine(sit);
-            int priority = atoiFirst(readLine(sit));
-
-            TrackBox box = new TrackBox();
-            box.setPosition(position);
-            box.setTheta(angles[0]);
-            box.setPhi(angles[1]);
-            box.setPsi(angles[2]);
-            box.setLength(length);
-            box.setWidth(width);
-            box.setHeight(height);
-            box.setMass(mass);
-            box.setBvel(bvel);
-            box.setP(pqr[0]);
-            box.setQ(pqr[1]);
-            box.setR(pqr[2]);
-            box.setType(type);
-            box.setFlags(flags);
-            box.setPriority(priority);
-            box.setCheckpointSequence(type == 6 ? checkpoint++ : 0);
-            box.setModelName(modelName);
-            document.getBoxes().add(box);
-        }
-    }
-
-    private TrackTruck readTruckSlot(BufferedReader sit, boolean aiSlot) throws IOException {
-        readLine(sit);
-        TrackTruck truck = new TrackTruck();
-        truck.setName(readLine(sit).trim());
-        readLine(sit);
-        truck.setPosition(parseLegacyIpos(readLine(sit)));
-        readLine(sit);
-        readLine(sit);
-        readLine(sit);
-        float[] angles = parseTripleFloat(readLine(sit));
-        truck.setTheta(angles[0]);
-        truck.setPhi(angles[1]);
-        truck.setPsi(angles[2]);
-        if (aiSlot) {
-            while (!readLine(sit).startsWith("!ap.courseToFollow")) {
-                // Skip AI parameters until course reference.
-            }
-            truck.setCourse(atoiFirst(readLine(sit)));
-        }
-        return truck;
-    }
-
-    private void parseCourseSegments(BufferedReader sit, TrackCourse course, int count) throws IOException {
-        course.getSegments().clear();
-        for (int i = 0; i < count; i++) {
-            skipStarSeparator(sit);
-            readLine(sit);
-            readLine(sit);
-            readLine(sit);
-            int[] start = parseLegacyIpos(readLine(sit));
-            readLine(sit);
-            int[] end = parseLegacyIpos(readLine(sit));
-            readLine(sit);
-            readLine(sit);
-            readLine(sit);
-            String speedWidth = readLine(sit);
-
-            TrackCourseSegment segment = new TrackCourseSegment();
-            segment.setStart(start);
-            segment.setEnd(end);
-            segment.setSpeedLimit(atoiFirst(speedWidth));
-            segment.setTrackWidth(atoiSecondCommaInt(speedWidth));
-            course.getSegments().add(segment);
-        }
-    }
-
-    private void rebuildGroundBoxes(TrackDocument document, byte[] ra0, byte[] ra1, byte[] cl0) {
-        document.getGroundBoxes().clear();
-        for (int p = 0; p < TERRAIN_SIZE; p++) {
-            int upper = Byte.toUnsignedInt(ra1[p]);
-            if (upper <= 0) {
-                continue;
-            }
-            int x = p & 0xFF;
-            int y = p >>> 8;
-            TrackGroundBox box = new TrackGroundBox();
-            box.setX(x);
-            box.setY(y);
-            box.setWidth(1);
-            box.setHeight(1);
-            box.setLower(Byte.toUnsignedInt(ra0[p]));
-            box.setUpper(upper);
-            int[] faceTexture = new int[6];
-            int base = p * 12;
-            for (int i = 0; i < faceTexture.length; i++) {
-                int offset = base + i * 2;
-                faceTexture[i] = Byte.toUnsignedInt(cl0[offset]) | (Byte.toUnsignedInt(cl0[offset + 1]) << 8);
-            }
-            box.setFaceTexture(faceTexture);
-            box.setMidX((x << 6) + 32);
-            box.setMidY((y << 6) + 32);
-            box.setMidZ((box.getLower() + box.getUpper()) >> 1);
-            document.getGroundBoxes().add(box);
-        }
-    }
-
-    private static void readOptionalBlob(Path folder, String name, BlobConsumer consumer, List<String> warnings) {
-        String normalized = upper(name).trim();
-        if (normalized.isBlank() || "NONE".equals(normalized) || "NULL".equals(normalized)) {
-            return;
-        }
-        Path path = resolveCaseTolerant(folder, normalized);
-        if (!Files.isRegularFile(path)) {
-            warnings.add("DATA\\" + normalized);
-            return;
-        }
-        try {
-            consumer.accept(Files.readAllBytes(path));
-        } catch (IOException ex) {
-            warnings.add("DATA\\" + normalized + " (" + ex.getMessage() + ")");
-        }
-    }
-
-    private static byte[] trimPayload(byte[] data, int length, String label, Path path) throws IOException {
-        if (data.length < length) {
-            throw new IOException(label + " too small: " + path);
-        }
-        return data.length == length ? data : Arrays.copyOf(data, length);
-    }
-
-    private static Path resolveCaseTolerant(Path folder, String name) {
+    /** {@code name} in {@code folder} in any letter case. */
+    private static Path resolve(Path folder, String name) {
         Path direct = folder.resolve(name);
-        if (Files.exists(direct)) {
+        if (Files.exists(direct) || !Files.isDirectory(folder)) {
             return direct;
         }
-        try (var stream = Files.list(folder)) {
-            String normalized = name.replace('/', '\\').toUpperCase(Locale.ROOT);
-            return stream
-                    .filter(path -> path.getFileName().toString().replace('/', '\\').toUpperCase(Locale.ROOT).equals(normalized))
-                    .findFirst()
-                    .orElse(direct);
+        try (Stream<Path> list = Files.list(folder)) {
+            return list.filter(path -> path.getFileName().toString().equalsIgnoreCase(name)).findFirst().orElse(direct);
         } catch (IOException ex) {
             return direct;
-        }
-    }
-
-    private static java.util.Optional<TrackTexture> findTexture(TrackDocument document, String name) {
-        String normalized = upper(name).trim();
-        return document.getTextures().stream()
-                .filter(texture -> upper(texture.getName()).trim().equals(normalized))
-                .findFirst();
-    }
-
-    private static String prefixFromLvlFileName(String lvlFile) {
-        String base = stripExtension(lvlFile).toUpperCase(Locale.ROOT);
-        return base.substring(0, Math.min(7, base.length())) + "2";
-    }
-
-    private static String applyTrackNameSuffix(String rawName) {
-        String value = rawName.trim();
-        return value.length() < 31 ? value + "2" : value.substring(0, 30) + "2";
-    }
-
-    private static String stripExtension(String name) {
-        int dot = name.lastIndexOf('.');
-        return dot >= 0 ? name.substring(0, dot) : name;
-    }
-
-    private static String replaceExtension(String name, String extension) {
-        return stripExtension(name) + extension;
-    }
-
-    private static int[] parseLegacyIpos(String line) {
-        String[] parts = line.split(",");
-        int x = 2 * (int) Double.parseDouble(parts[0].trim());
-        if (x < 0) {
-            x += 16384;
-        }
-        int z = (int) (Double.parseDouble(parts[1].trim()) / 2.0);
-        int y = 2 * (int) Double.parseDouble(parts[2].trim());
-        if (y < 0) {
-            y += 16384;
-        }
-        return new int[] { x, y, z };
-    }
-
-    private static int[] parseIntegerTriplet(String line, int[] fallback) {
-        try {
-            return parseTripleInt(line);
-        } catch (Exception ex) {
-            return fallback;
-        }
-    }
-
-    private static int[] parseTripleInt(String line) {
-        String[] parts = line.split(",");
-        return new int[] { atoiFirst(parts[0]), atoiFirst(parts[1]), atoiFirst(parts[2]) };
-    }
-
-    private static float[] parseTripleFloat(String line) {
-        String[] parts = line.split(",");
-        return new float[] { parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]) };
-    }
-
-    private static float parseFloat(String value) {
-        return (float) Double.parseDouble(value.trim());
-    }
-
-    private static int atoiFirst(String value) {
-        String text = value.trim();
-        int end = 0;
-        while (end < text.length() && "-0123456789.".indexOf(text.charAt(end)) >= 0) {
-            end++;
-        }
-        return end == 0 ? 0 : (int) Double.parseDouble(text.substring(0, end));
-    }
-
-    private static int atoiSecondCommaInt(String line) {
-        int comma = line.indexOf(',');
-        return comma < 0 ? 0 : atoiFirst(line.substring(comma + 1));
-    }
-
-    private static void padTrucks(TrackDocument document) {
-        while (document.getTrucks().size() < 9) {
-            document.getTrucks().add(new TrackTruck());
-        }
-    }
-
-    private static void skipStarSeparator(BufferedReader reader) throws IOException {
-        while (!readLine(reader).startsWith("********")) {
-            // Skip section detail until the next legacy star separator.
-        }
-    }
-
-    private static void readUntilLineIs(BufferedReader reader, String expected) throws IOException {
-        if (!readUntilLineIsOptional(reader, expected)) {
-            throw new EOFException("Expected SIT line: " + expected);
-        }
-    }
-
-    private static boolean readUntilLineIsOptional(BufferedReader reader, String expected) throws IOException {
-        String line;
-        while ((line = reader.readLine()) != null) {
-            if (expected.equals(line)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String readLine(BufferedReader reader) throws IOException {
-        String line = reader.readLine();
-        if (line == null) {
-            throw new EOFException("Unexpected end of SIT/LVL text");
-        }
-        return line;
-    }
-
-    private static String upper(String value) {
-        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private static List<String> iso8859Lines(byte[] data) {
-        String text = new String(data, StandardCharsets.ISO_8859_1);
-        return Arrays.stream(text.split("\n", -1))
-                .map(line -> line.endsWith("\r") ? line.substring(0, line.length() - 1) : line)
-                .toList();
-    }
-
-    private static int indexOfTraxxBinary(byte[] bytes) {
-        if (bytes == null || bytes.length < 7) {
-            return -1;
-        }
-        for (int i = 0; i <= bytes.length - 7; i++) {
-            if (bytes[i] == 'T'
-                    && bytes[i + 1] == 'R'
-                    && bytes[i + 2] == 'A'
-                    && bytes[i + 3] == 'X'
-                    && bytes[i + 4] == 'X'
-                    && bytes[i + 5] == 'V'
-                    && (bytes[i + 6] == '1' || bytes[i + 6] == '2')) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static void applyMtm2SystemPaletteSlots(byte[] rgb768) {
-        if (rgb768 == null || rgb768.length != LEGACY_PALETTE_SIZE) {
-            return;
-        }
-        for (int i = 0; i < MTM2_SYSTEM_PAL_RGB.length; i++) {
-            int offset = (246 + i) * 3;
-            System.arraycopy(MTM2_SYSTEM_PAL_RGB[i], 0, rgb768, offset, 3);
         }
     }
 
     private void progress(String message, int percent) {
         progressListener.onProgress(message, percent);
     }
-
-    @FunctionalInterface
-    private interface BlobConsumer {
-        void accept(byte[] data) throws IOException;
-    }
 }
-
-

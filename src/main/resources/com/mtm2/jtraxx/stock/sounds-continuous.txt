@@ -1,0 +1,17 @@
+NULL	(default/none)
+apache1	Chopper
+blimp2	Blimp engines
+bridge1	Wooden bridge
+cntry-d2	Crickets
+cntry-n2	Crickets
+cross5	Railroad bell
+crowd	Crowd
+huey	Chopper
+jungl-n1	Jungle sounds
+jungl-n3	Jungle sounds
+rain4	Raining
+rainrf8	Raining on roof
+train22	Train on tracks
+wtr-abv1	Splashing in water
+wtr-undr	Underwater
+

@@ -20,7 +20,7 @@ class TrackTerrainTest {
     }
 
     @Test
-    void infersSixteenBitSquareRawLayoutAndSamplesLegacyHeight() {
+    void infersSixteenBitSquareRawLayoutAndSamplesTwoFootSteps() {
         TrackTerrain terrain = new TrackTerrain();
         byte[] raw = new byte[64 * 64 * 2];
         raw[0] = 64;
@@ -32,7 +32,7 @@ class TrackTerrainTest {
 
         assertEquals(64, terrain.getGridSize());
         assertEquals(2, terrain.getRawBytesPerCell());
-        assertEquals(64, terrain.sampleLegacyHeightWhole(0));
-        assertEquals(4, terrain.sampleLegacyHeightWhole(1));
+        assertEquals(2, terrain.sampleLegacyHeightWhole(0));
+        assertEquals(8, terrain.sampleLegacyHeightWhole(1));
     }
 }

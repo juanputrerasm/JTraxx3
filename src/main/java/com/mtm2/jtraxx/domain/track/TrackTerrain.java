@@ -65,33 +65,52 @@ public final class TrackTerrain {
     }
 
     /**
-     * Legacy vertical integer in the same space as POD {@code ipos} height: middle float / 2, truncated.
-     * 8-bit RAW stores that value per cell (0–255). 16-bit little-endian CPR RAW stores {@code 64 × legacyZ}
-     * in each uint16 (LVL middle float ≈ {@code uint16 / 32}, so {@code z = (middle) / 2 = uint16 / 64}).
-     * High byte zero means only the low byte is used (8-bit in a 16-bit cell).
+     * The height of a grid point, in steps of two feet. An 8-bit terrain stores just that. The 16-bit one of CART
+     * Precision Racing stores steps of four feet with six fraction bits.
      */
+    public float sampleHeight(int cellIndex) {
+        if (!isRawCellSampleable(cellIndex)) {
+            return 0;
+        }
+        int at = cellIndex * rawBytesPerCell;
+        int low = Byte.toUnsignedInt(rawData[at]);
+        return rawBytesPerCell == 1 ? low : (low | Byte.toUnsignedInt(rawData[at + 1]) << 8) / 32f;
+    }
+
+    /** {@link #sampleHeight} without its fraction. */
     public int sampleLegacyHeightWhole(int cellIndex) {
-        byte[] data = rawData;
-        if (data == null || cellIndex < 0) {
-            return 0;
+        return (int) sampleHeight(cellIndex);
+    }
+
+    /**
+     * The ground's height at a point, as Traxx's InterpolateRawAtPoint: every cell is two triangles, and in every other
+     * cell they meet on the other diagonal.
+     *
+     * @param worldX in units of 64 a cell
+     */
+    public int interpolateHeightAt(int worldX, int worldY) {
+        int x = Math.floorMod(worldX >> 6, gridSize);
+        int y = Math.floorMod(worldY >> 6, gridSize);
+        float corner = sampleHeight(x + y * gridSize);
+        if (x == gridSize - 1 || y == gridSize - 1) {
+            return (int) corner;
         }
-        int off = cellIndex * rawBytesPerCell;
-        if (rawBytesPerCell == 1) {
-            if (off >= data.length) {
-                return 0;
-            }
-            return Byte.toUnsignedInt(data[off]);
+        float right = sampleHeight(x + 1 + y * gridSize);
+        float up = sampleHeight(x + (y + 1) * gridSize);
+        float across = sampleHeight(x + 1 + (y + 1) * gridSize);
+        float fx = (worldX & 63) / 64f;
+        float fy = (worldY & 63) / 64f;
+        float height;
+        if (((x + y) & 1) != 0) {
+            height = fx + fy <= 1
+                    ? corner + (right - corner) * fx + (up - corner) * fy
+                    : across + (up - across) * (1 - fx) + (right - across) * (1 - fy);
+        } else {
+            height = fx >= fy
+                    ? corner + (right - corner) * fx + (across - right) * fy
+                    : corner + (across - up) * fx + (up - corner) * fy;
         }
-        if (off + 1 >= data.length) {
-            return 0;
-        }
-        int lo = Byte.toUnsignedInt(data[off]);
-        int hi = Byte.toUnsignedInt(data[off + 1]);
-        if (hi == 0) {
-            return lo;
-        }
-        int v = lo | (hi << 8);
-        return v >>> 6;
+        return (int) height;
     }
 
     public int sampleLegacyHeightWholeAt(int gridX, int gridY) {

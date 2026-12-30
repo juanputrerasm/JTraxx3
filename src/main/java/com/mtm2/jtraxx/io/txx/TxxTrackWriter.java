@@ -2,24 +2,32 @@ package com.mtm2.jtraxx.io.txx;
 
 import com.mtm2.jtraxx.domain.track.TrackDocument;
 import com.mtm2.jtraxx.domain.track.AnimatedTexture;
+import com.mtm2.jtraxx.domain.track.ArenaParameters;
 import com.mtm2.jtraxx.domain.track.TrackBox;
 import com.mtm2.jtraxx.domain.track.TrackCourse;
 import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackGroundBox;
 import com.mtm2.jtraxx.domain.track.TrackModel;
+import com.mtm2.jtraxx.domain.track.TrackPalette;
 import com.mtm2.jtraxx.domain.track.TrackSound;
+import com.mtm2.jtraxx.domain.track.TrackTerrain;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
+import com.mtm2.jtraxx.io.stock.StockAssets;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Writer for Traxx working `.txx` files matching {@link TxxTrackReader}'s V2 field order.
+ * Writer for Traxx {@code .txx} files, V2, field for field as {@code CTrackPOD::SaveBinary} in Traxx 1.5.12.
  */
 public final class TxxTrackWriter {
     private static final int MISCFLAG_FOGMAP = 0x00000001;
@@ -29,27 +37,37 @@ public final class TxxTrackWriter {
     private static final int TERRAIN_FLAG_LTE = 0x0004;
     private static final int BOXFLAG_CONT = 0x00000001;
     private static final int BOXFLAG_IMPACT = 0x00000002;
+    private static final int TERRAIN_FLAG_COMPRESSED = 0x8000;
     private static final int PALETTE_SIZE = 256 * 3;
+    private static final int CELLS = 256 * 256;
+    private static final int ANIMATION_FRAMES = 8;
+    /** Size of most name buffers in Traxx, their NUL included. */
+    private static final int NAME_FIELD = 32;
 
+    /** Saves through a temporary file beside {@code path}, so a failed save leaves the old file as it was. */
     public void write(TrackDocument document, Path path) throws IOException {
         byte[] bytes = writeToBytes(document);
-        Path parent = path.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        Path folder = path.toAbsolutePath().getParent();
+        Files.createDirectories(folder);
+        Path temporary = folder.resolve(path.getFileName() + ".tmp");
+        try {
+            Files.write(temporary, bytes);
+            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
-        Files.write(path, bytes);
     }
 
     public byte[] writeToBytes(TrackDocument document) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(1024 * 1024);
         writeFixedAscii(out, "TRAXXV2", 10);
-        writeString(out, document.getTrackName());
-        writeString(out, document.getPrefix());
-        writeString(out, document.getComment());
-        writeString(out, document.getLocaleName());
+        writeString(out, document.getComment(), 80);
+        writeString(out, document.getPrefix(), 9);
+        writeString(out, document.getTrackName(), NAME_FIELD);
+        writeString(out, document.getLocaleName(), NAME_FIELD);
         writeInt32(out, document.getTrackType().legacyValue());
         writeInt32(out, document.getWaterLevel());
-        writeInt32(out, document.getVersionFlags());
+        writeInt32(out, document.isMtm2() ? document.getVersionFlags() | 1 : document.getVersionFlags() & ~1);
         writeInt32(out, document.getAmbientSound());
         writeInt32(out, document.getWeatherMask());
         writeBlob(out, document.getSmallBitmap());
@@ -57,15 +75,15 @@ public final class TxxTrackWriter {
         writeBlob(out, document.getMusicData());
         writeBlob(out, document.getTextData());
 
-        writeString(out, document.getPalette().getName());
-        byte[] palette = document.getPalette().getActData();
-        out.writeBytes(palette != null && palette.length >= PALETTE_SIZE
-                ? Arrays.copyOf(palette, PALETTE_SIZE)
-                : new byte[PALETTE_SIZE]);
+        writeString(out, document.getPalette().getName(), NAME_FIELD);
+        byte[] actData = document.getPalette().getActData();
+        byte[] palette = actData != null ? Arrays.copyOf(actData, PALETTE_SIZE) : new byte[PALETTE_SIZE];
+        TrackPalette.applySystemColours(palette);
+        out.writeBytes(palette);
 
         writeInt32(out, document.getTextures().size());
         for (TrackTexture texture : document.getTextures()) {
-            writeString(out, texture.getName());
+            writeString(out, texture.getName(), NAME_FIELD);
             writeInt32(out, texture.getType());
             writeInt32(out, texture.getDepth());
             writeInt32(out, 0);
@@ -73,7 +91,7 @@ public final class TxxTrackWriter {
 
         writeInt32(out, document.getModels().size());
         for (TrackModel model : document.getModels()) {
-            writeString(out, model.getName());
+            writeString(out, model.getName(), NAME_FIELD);
         }
 
         writeInt32(out, document.getBoxes().size());
@@ -94,13 +112,17 @@ public final class TxxTrackWriter {
         writeBackdrop(out, document);
 
         int miscFlags = 0;
-        if (document.getFogMap() != null && document.getFogMap().length >= 32768) {
+        if (document.getFogMap() != null) {
             miscFlags |= MISCFLAG_FOGMAP;
         }
         miscFlags |= MISCFLAG_SUNPOS;
         writeInt32(out, miscFlags);
         if ((miscFlags & MISCFLAG_FOGMAP) != 0) {
-            out.writeBytes(Arrays.copyOf(document.getFogMap(), 32768));
+            byte[] fogMap = Arrays.copyOf(document.getFogMap(), 32768);
+            if (document.isMtm2() && fogMap[0] == 0) {
+                fogMap[0] = (byte) StockAssets.paletteNumber(document.getPalette().getActData());
+            }
+            out.writeBytes(fogMap);
         }
 
         writeInt32(out, document.getGroundBoxes().size());
@@ -108,9 +130,10 @@ public final class TxxTrackWriter {
             writeGroundBox(out, groundBox);
         }
 
-        writeInt32(out, document.getSounds().size());
-        for (TrackSound sound : document.getSounds()) {
-            writeString(out, sound.getName());
+        List<TrackSound> sounds = usedSounds(document);
+        writeInt32(out, sounds.size());
+        for (TrackSound sound : sounds) {
+            writeString(out, sound.getName(), NAME_FIELD);
             byte[] data = sound.getData() != null ? sound.getData() : new byte[0];
             writeInt32(out, data.length);
             writeInt32(out, sound.getFlags());
@@ -120,12 +143,14 @@ public final class TxxTrackWriter {
         writeInt32(out, document.getAnimatedTextures().size());
         for (AnimatedTexture animatedTexture : document.getAnimatedTextures()) {
             writeInt32(out, animatedTexture.getPeriod());
-            writeInt32(out, Math.min(8, animatedTexture.getFrameTextureNames().size()));
-            for (int i = 0; i < 8; i++) {
-                int textureIndex = i < animatedTexture.getFrameTextureNames().size()
-                        ? textureIndex(document, animatedTexture.getFrameTextureNames().get(i))
-                        : -1;
-                writeInt32(out, textureIndex);
+            int[] frames = animatedTexture.getFrameTextureNames().stream()
+                    .mapToInt(name -> textureIndex(document, name))
+                    .filter(index -> index >= 0)
+                    .limit(ANIMATION_FRAMES)
+                    .toArray();
+            writeInt32(out, frames.length);
+            for (int index : Arrays.copyOf(frames, ANIMATION_FRAMES)) {
+                writeInt32(out, index);
             }
         }
 
@@ -154,25 +179,17 @@ public final class TxxTrackWriter {
         writeInt32(out, box.getPriority());
         writeInt32(out, box.getCheckpointSequence());
         writeInt32(out, box.getHeightAboveGround());
-        int sounds = 0;
-        if (box.getSoundContinuous() != null && !"NULL.WAV".equalsIgnoreCase(box.getSoundContinuous())) {
-            sounds |= BOXFLAG_CONT;
-        }
-        if (box.getSoundImpact() != null && !"NULL.WAV".equalsIgnoreCase(box.getSoundImpact())) {
-            sounds |= BOXFLAG_IMPACT;
-        }
-        writeInt32(out, sounds);
-        if ((sounds & BOXFLAG_CONT) != 0) {
-            writeFixedAscii(out, box.getSoundContinuous(), 12);
-        }
-        if ((sounds & BOXFLAG_IMPACT) != 0) {
-            writeFixedAscii(out, box.getSoundImpact(), 12);
-        }
+        // Traxx always stores both names, "NULL.WAV" included.
+        String continuous = soundName(box.getSoundContinuous());
+        String impact = soundName(box.getSoundImpact());
+        writeInt32(out, BOXFLAG_CONT | BOXFLAG_IMPACT);
+        writeFixedAscii(out, continuous, 12);
+        writeFixedAscii(out, impact, 12);
         writeInt16(out, box.getzFraction());
         writeInt16(out, 0);
-        writeString(out, box.getModelName());
+        writeString(out, box.getModelName(), NAME_FIELD);
         if (box.getType() == 98) {
-            writeString(out, box.getCrushName());
+            writeString(out, box.getCrushName(), NAME_FIELD);
             writeFloat32(out, box.getCrushX());
             writeFloat32(out, box.getCrushY());
             writeFloat32(out, box.getCrushZ());
@@ -186,31 +203,42 @@ public final class TxxTrackWriter {
             writeIntTriplet(out, segment.getEnd());
             writeInt32(out, segment.getSpeedLimit());
             writeInt32(out, segment.getTrackWidth());
-            writeInt32(out, 0);
-            writeInt32(out, 0);
+            writeInt32(out, segment.getSpare()[0]);
+            writeInt32(out, segment.getSpare()[1]);
         }
     }
 
+    /** Each plane run-length coded, as Traxx saves it: count (1..255) and value, ended by a zero count. */
     private static void writeTerrain(ByteArrayOutputStream out, TrackDocument document) {
-        int flags = 0;
-        if (document.getTerrain().getRawData() != null) {
-            flags |= TERRAIN_FLAG_RAW;
-        }
-        if (document.getTerrain().getClrData() != null) {
-            flags |= TERRAIN_FLAG_CLR;
-        }
-        if (document.getTerrain().getLteData() != null) {
-            flags |= TERRAIN_FLAG_LTE;
-        }
+        TrackTerrain terrain = document.getTerrain();
+        int flags = TERRAIN_FLAG_COMPRESSED
+                | (terrain.getRawData() != null ? TERRAIN_FLAG_RAW : 0)
+                | (terrain.getClrData() != null ? TERRAIN_FLAG_CLR : 0)
+                | (terrain.getLteData() != null ? TERRAIN_FLAG_LTE : 0);
         writeInt16(out, flags);
-        if ((flags & TERRAIN_FLAG_RAW) != 0) {
-            out.writeBytes(Arrays.copyOf(document.getTerrain().getRawData(), 256 * 256));
+        writePlanes(out, terrain.getRawData(), 1);
+        writePlanes(out, terrain.getClrData(), 2);
+        writePlanes(out, terrain.getLteData(), 7);
+    }
+
+    private static void writePlanes(ByteArrayOutputStream out, byte[] data, int bytesPerCell) {
+        if (data == null) {
+            return;
         }
-        if ((flags & TERRAIN_FLAG_CLR) != 0) {
-            out.writeBytes(Arrays.copyOf(document.getTerrain().getClrData(), 256 * 256 * 2));
-        }
-        if ((flags & TERRAIN_FLAG_LTE) != 0) {
-            out.writeBytes(Arrays.copyOf(document.getTerrain().getLteData(), 256 * 256 * 7));
+        byte[] cells = data.length == CELLS * bytesPerCell ? data : Arrays.copyOf(data, CELLS * bytesPerCell);
+        for (int plane = 0; plane < bytesPerCell; plane++) {
+            int cell = 0;
+            while (cell < CELLS) {
+                byte value = cells[cell * bytesPerCell + plane];
+                int run = 1;
+                while (run < 255 && cell + run < CELLS && cells[(cell + run) * bytesPerCell + plane] == value) {
+                    run++;
+                }
+                out.write(run);
+                out.write(value);
+                cell += run;
+            }
+            out.write(0);
         }
     }
 
@@ -221,19 +249,43 @@ public final class TxxTrackWriter {
         writeFloat32(out, truck.getPsi());
         writeInt32(out, truck.getCourse());
         out.writeBytes(new byte[16]);
-        writeString(out, truck.getName());
+        writeString(out, truck.getName(), 20);
     }
 
     private static void writeBackdrop(ByteArrayOutputStream out, TrackDocument document) {
         TrackModel backdrop = document.getBackdrop();
         if (backdrop == null || backdrop.getName() == null || backdrop.getName().isBlank()) {
-            out.write(0);
+            writeString(out, "", NAME_FIELD);
             return;
         }
-        byte[] bytes = backdrop.getName().getBytes(StandardCharsets.ISO_8859_1);
-        int length = Math.min(31, bytes.length);
-        out.write(length);
-        out.write(bytes, 0, length);
+        ArenaParameters arena = document.getArena();
+        if (!arena.isArena()) {
+            writeString(out, backdrop.getName(), NAME_FIELD);
+            return;
+        }
+        // An arena's position and size sit at the end of the 32-byte name field, which leaves the name 24 bytes.
+        out.write(32);
+        writeCString(out, backdrop.getName(), 24);
+        writeInt16(out, arena.getSy());
+        writeInt16(out, arena.getSx());
+        writeInt16(out, arena.getY());
+        writeInt16(out, arena.getX());
+    }
+
+    /** Only sounds a box still names: Traxx drops the others when it saves. */
+    private static List<TrackSound> usedSounds(TrackDocument document) {
+        Set<String> used = new HashSet<>();
+        for (TrackBox box : document.getBoxes()) {
+            used.add(("SOUND\\" + soundName(box.getSoundContinuous())).toUpperCase(Locale.ROOT));
+            used.add(("SOUND\\" + soundName(box.getSoundImpact())).toUpperCase(Locale.ROOT));
+        }
+        return document.getSounds().stream()
+                .filter(sound -> sound.getName() != null && used.contains(sound.getName().toUpperCase(Locale.ROOT)))
+                .toList();
+    }
+
+    private static String soundName(String name) {
+        return name == null || name.isEmpty() ? "NULL.WAV" : name;
     }
 
     private static void writeGroundBox(ByteArrayOutputStream out, TrackGroundBox groundBox) {
@@ -256,14 +308,16 @@ public final class TxxTrackWriter {
         }
     }
 
-    private static void writeString(ByteArrayOutputStream out, String value) {
-        byte[] bytes = value != null ? value.getBytes(StandardCharsets.ISO_8859_1) : new byte[0];
-        int length = Math.min(255, bytes.length + 1);
+    /** A length byte and a C string with its NUL, cut to what Traxx's {@code field}-byte buffer can hold. */
+    private static void writeString(ByteArrayOutputStream out, String value, int field) {
+        int length = Math.min(value != null ? value.length() : 0, field - 1) + 1;
         out.write(length);
-        if (length > 1) {
-            out.write(bytes, 0, length - 1);
-        }
-        out.write(0);
+        writeCString(out, value, length);
+    }
+
+    /** {@code value} in a {@code field}-byte buffer, always ended by a NUL. */
+    private static void writeCString(ByteArrayOutputStream out, String value, int field) {
+        writeFixedAscii(out, value != null && value.length() > field - 1 ? value.substring(0, field - 1) : value, field);
     }
 
     private static void writeFixedAscii(ByteArrayOutputStream out, String value, int length) {

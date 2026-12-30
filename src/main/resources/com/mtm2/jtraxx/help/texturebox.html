@@ -1,0 +1,25 @@
+<html><head><title>Textures window</title><style>body{font-family:sans-serif;font-size:12pt;margin:10px 14px} h2{font-size:16pt;color:#000080} p{margin:0 0 9px 0} pre{font-size:11pt} li{margin:0 0 3px 0}</style></head><body>
+<h2>Textures window</h2>
+<p>Access the Textures Box using <b>View/Textures</b> in the main menu (or from the right-click menu in Texture editing mode).</p>
+<p>The textures shown in this box are used for the terrain and ground-boxes (textures used by BIN models are handled automatically and separately by <i><b>Traxx</b></i>).</p>
+<p>The window shows all the textures in the track. <b>Load...</b> loads RAW files. <b>ART &gt;&gt;</b> opens the pictures of your <i>ART</i> folder: turn the pages with the buttons, and load a texture by double-clicking it, or all of a page with <b>Add Page</b>.</p>
+<p>A filter lists only the textures with certain names. For example, type "C8DR*" to see just the Crazy98 textures (if you have extracted those, of course).</p>
+<p><b>Type / Grip depth.</b></p>
+<p>Each texture can be assigned a <b>Type</b>, which will affect the way that the trucks handle on those squares, the skidding sound, and the color of dirt kick-up.</p>
+<p><b>Grip depth</b> determines how far the truck's tire treads sink into the terrain, which affects the trucks handling. Typically grass textures will be set to 2-&gt;4, mud/sand to 3-&gt;5, cement to 0-&gt;1. If you set the type to "Ice" with a grip-depth of 0 you go spinning almost uncontrollably. "Water" type grip depths are often in the range 20-&gt;40 to allow trucks to go at least partially underwater.</p>
+<p>Note: "Rocks" and "Mud" are very slippery!</p>
+<p><b>tip:</b> To set many textures quickly, click on the <b>Type</b> or <b>Grip Depth</b> control, so its highlighted. Then click on the textures on-by-one and use the up/down arrow keys to change the setting for each.</p>
+<p><b>Custom Textures.</b></p>
+<p>Custom textures are made by pasting pictures with <b>Paste</b> and <b>Cut Up...</b>. Copy the picture in any graphics program. For <b>Paste</b> it must be 64x64 or 256x256 pixels. A picture with more than 256 colors is converted.</p>
+<p><b>Cut Up...</b> makes a grid of many textures from a single large picture. See <a href="texturecut.html">Cutting up a picture</a>.</p>
+<p><b>tip:</b> If you use custom textures, you may want to create an optimized color palette for your track so that they are displayed correctly (the palettes from the stock tracks may not include the colors that your textures need). See <a href="special.html">Special Functions</a>.</p>
+<p>You can use the <b>Copy</b> button (or right-click/Copy) to copy a texture for pasting into a graphics program for editing. When you do this, the texture is copied out with its original palette (ACT) so it will appear correctly (previous versions of <i><b>Traxx</b></i> copied it out with the track's master palette).</p>
+<p><b>Animated Textures.</b></p>
+<p>To animate a texture, select it and then hold <b>&lt;Ctrl&gt;</b> while clicking on the other textures of the sequence, in order. A number shows the place of each texture in the sequence.</p>
+<p>Having setup a sequence of textures, you can then click the <b>Animate</b> button to see a preview and adjust the frame rate. The <b>Period</b> is the amount of time each frame is shown, in milliseconds. The default is 250, which is 4 frames per second. The lower the number, the faster the animation will run.</p>
+<p><b>Purging Textures.</b></p>
+<p>To minimize the size of your track's POD file, the <b>Purge Unused Textures</b> option will remove all the textures that you have loaded but are not actually applied to any terrain location or ground-box. Before proceeding, it will pop up a box indicating how many (if any) textures are unused - so you can use it just to see...</p>
+<p>This is a useful option to use prior to final completion of the track, especially if its going to be downloaded by people on the 'net.</p>
+<p><b>Texture Rename/Delete.</b></p>
+<p>Right-click a texture under <b>ART &gt;&gt;</b> to rename or delete it. This changes the actual files, so take care! It is not allowed for textures that are loaded in the track.</p>
+</body></html>

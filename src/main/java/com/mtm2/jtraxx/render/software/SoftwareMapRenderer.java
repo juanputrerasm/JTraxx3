@@ -57,6 +57,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
         return new RenderFrame(width, height, pixels);
     }
 
+    @Override
     public void setViewportColors(ViewportColors colors) {
         mapFrameSetup.setColors(colors);
         terrainRenderer.setColors(colors);
@@ -73,6 +74,7 @@ public final class SoftwareMapRenderer implements MapRenderer {
      * Clears cached per-texture ARGB tiles. Call after mutating {@link TrackTexture#getData()} in place
      * (e.g. palette remapping) so the next render recomputes samples.
      */
+    @Override
     public void invalidateTextureArgbCaches() {
         textureSampler.invalidate();
         topDownTerrainCache.invalidate();

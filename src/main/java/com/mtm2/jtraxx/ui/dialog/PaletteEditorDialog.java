@@ -1,6 +1,9 @@
 package com.mtm2.jtraxx.ui.dialog;
 
-import com.mtm2.jtraxx.domain.track.TrackPalette;
+import com.mtm2.jtraxx.domain.track.TrackDocument;
+import com.mtm2.jtraxx.editor.OptimalPalette;
+import com.mtm2.jtraxx.editor.PaletteService;
+import com.mtm2.jtraxx.io.tex.PaletteFiles;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -10,32 +13,30 @@ import java.awt.Graphics;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JColorChooser;
 import javax.swing.JDialog;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JSlider;
 import javax.swing.JSpinner;
 import javax.swing.SpinnerNumberModel;
-import javax.swing.WindowConstants;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
+/** The track's 256 colours. */
 public final class PaletteEditorDialog extends JDialog {
     private static final int GRID_COLS = 16;
     private static final int GRID_ROWS = 16;
     private static final int CELL_SIZE = 22;
 
-    private final TrackPalette palette;
-    private final Runnable invalidate;
+    private final TrackDocument document;
+    private final Path folder;
     private final boolean editable;
+    private boolean accepted;
     private final byte[] working = new byte[768];
 
     private int selectedIndex;
@@ -46,38 +47,25 @@ public final class PaletteEditorDialog extends JDialog {
     private JSpinner redSpinner, greenSpinner, blueSpinner;
     private boolean updating;
 
-    public PaletteEditorDialog(Frame owner, TrackPalette palette, Runnable invalidate) {
-        this(owner, palette, invalidate, true);
-    }
-
-    public PaletteEditorDialog(Frame owner, TrackPalette palette, Runnable invalidate, boolean editable) {
-        super(owner, "Palette Editor", true);
-        this.palette = palette;
-        this.invalidate = invalidate != null ? invalidate : () -> { };
-        this.editable = editable;
-        byte[] src = palette.getActData();
-        if (src != null && src.length >= 768) {
-            System.arraycopy(src, 0, working, 0, 768);
+    /** @param folder where palettes are looked for */
+    public PaletteEditorDialog(Frame owner, TrackDocument document, Path folder, boolean trackIsEditable) {
+        super(owner, "Track Palette", true);
+        this.document = document;
+        this.folder = folder;
+        editable = trackIsEditable && document.isMtm2();
+        byte[] colours = document.getPalette().getActData();
+        if (colours != null) {
+            System.arraycopy(colours, 0, working, 0, Math.min(colours.length, working.length));
         }
-        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        buildUi();
-        selectIndex(0);
-        pack();
-        setResizable(false);
-        setLocationRelativeTo(owner);
-    }
-
-    private void buildUi() {
         colorGrid = buildColorGrid();
-        JPanel controls = buildControls();
-        JPanel buttons = buildButtons();
-
         JPanel content = new JPanel(new BorderLayout(8, 8));
-        content.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         content.add(colorGrid, BorderLayout.CENTER);
-        content.add(controls, BorderLayout.EAST);
-        content.add(buttons, BorderLayout.SOUTH);
-        setContentPane(content);
+        content.add(buildControls(), BorderLayout.EAST);
+        if (!document.isMtm2()) {
+            content.add(new JLabel("An MTM1 track always has the game's palette."), BorderLayout.SOUTH);
+        }
+        selectIndex(0);
+        DialogParts.finish(this, content, this::accept, editable);
     }
 
     private JPanel buildColorGrid() {
@@ -150,10 +138,11 @@ public final class PaletteEditorDialog extends JDialog {
             }
         });
 
-        JButton loadAct = new JButton("Load .ACT...");
-        loadAct.addActionListener(e -> loadActFile());
-        JButton saveAct = new JButton("Save .ACT...");
-        saveAct.addActionListener(e -> saveActFile());
+        JButton make = DialogParts.button(
+                "New", "Make the palette that suits the track's textures", this::makeFromTextures);
+        JButton open = DialogParts.button("Open...", "Load a .PAL or .ACT file", this::open);
+        JButton savePal = DialogParts.button("Save .PAL...", "Save for a paint program", () -> save("pal"));
+        JButton saveAct = DialogParts.button("Save .ACT...", "Save as the games have it", () -> save("act"));
         redSlider.setEnabled(editable);
         greenSlider.setEnabled(editable);
         blueSlider.setEnabled(editable);
@@ -161,8 +150,8 @@ public final class PaletteEditorDialog extends JDialog {
         greenSpinner.setEnabled(editable);
         blueSpinner.setEnabled(editable);
         pickColor.setEnabled(editable);
-        loadAct.setEnabled(editable);
-        saveAct.setEnabled(editable);
+        make.setEnabled(editable);
+        open.setEnabled(editable);
 
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
@@ -179,9 +168,9 @@ public final class PaletteEditorDialog extends JDialog {
         panel.add(Box.createVerticalStrut(8));
         panel.add(new javax.swing.JSeparator());
         panel.add(Box.createVerticalStrut(8));
-        alignLeft(panel, loadAct);
-        panel.add(Box.createVerticalStrut(4));
-        alignLeft(panel, saveAct);
+        for (JButton button : new JButton[] {make, open, savePal, saveAct}) {
+            alignLeft(panel, button);
+        }
         return panel;
     }
 
@@ -266,66 +255,55 @@ public final class PaletteEditorDialog extends JDialog {
         previewSwatch.setBackground(new Color(r, g, b));
     }
 
-    private void applyToPalette() {
-        byte[] dest = palette.getActData();
-        if (dest == null || dest.length < 768) {
-            palette.setActData(working.clone());
+    private void makeFromTextures() {
+        byte[] made = OptimalPalette.of(document);
+        if (made == null) {
+            DialogParts.complain(this, getTitle(), "The track has no textures to take the colours from.");
         } else {
-            System.arraycopy(working, 0, dest, 0, 768);
+            take(made);
         }
-        invalidate.run();
     }
 
-    private JPanel buildButtons() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-        JButton ok = new JButton("OK");
-        JButton apply = new JButton("Apply");
-        JButton cancel = new JButton("Cancel");
-        ok.addActionListener(e -> { applyToPalette(); dispose(); });
-        apply.addActionListener(e -> applyToPalette());
-        cancel.addActionListener(e -> dispose());
-        ok.setEnabled(editable);
-        apply.setEnabled(editable);
-        panel.add(ok);
-        panel.add(apply);
-        panel.add(cancel);
-        getRootPane().setDefaultButton(ok);
-        return panel;
+    private void take(byte[] colours) {
+        System.arraycopy(colours, 0, working, 0, working.length);
+        selectIndex(selectedIndex);
     }
 
-    private void loadActFile() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileFilter(new FileNameExtensionFilter("Palette files (*.act)", "act"));
-        chooser.setDialogTitle("Load Palette (.ACT)");
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path path = chooser.getSelectedFile().toPath();
-        try {
-            byte[] data = Files.readAllBytes(path);
-            if (data.length < 768) {
-                JOptionPane.showMessageDialog(this, "File too small — expected at least 768 bytes.", "Load .ACT", JOptionPane.ERROR_MESSAGE);
-                return;
+    private void open() {
+        Path path = DialogParts.open(
+                this, folder, "Open Palette File", "Palettes (*.pal, *.act)", "pal", "act");
+        if (path != null) {
+            try {
+                take(PaletteFiles.read(path));
+            } catch (IOException e) {
+                DialogParts.complain(this, getTitle(), e.getMessage());
             }
-            System.arraycopy(data, 0, working, 0, 768);
-            selectIndex(selectedIndex);
-            colorGrid.repaint();
-        } catch (IOException ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage(), "Load .ACT", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    private void saveActFile() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileFilter(new FileNameExtensionFilter("Palette files (*.act)", "act"));
-        chooser.setDialogTitle("Save Palette (.ACT)");
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path path = chooser.getSelectedFile().toPath();
-        if (!path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".act")) {
-            path = path.resolveSibling(path.getFileName() + ".ACT");
+    private void save(String extension) {
+        Path path = DialogParts.save(
+                this, folder, "Write Palette File", "Palette (*." + extension + ")", extension);
+        if (path != null) {
+            try {
+                PaletteFiles.write(path, working);
+            } catch (IOException e) {
+                DialogParts.complain(this, getTitle(), "Cannot write " + path + ":\n" + e.getMessage());
+            }
         }
-        try {
-            Files.write(path, working);
-        } catch (IOException ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage(), "Save .ACT", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private void accept() {
+        accepted = !Arrays.equals(working, document.getPalette().getActData());
+        if (accepted) {
+            PaletteService.selectCustom(document, working);
         }
+        dispose();
+    }
+
+    /** @return whether the track's palette was changed */
+    public boolean showDialog() {
+        setVisible(true);
+        return accepted;
     }
 }

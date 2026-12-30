@@ -12,25 +12,28 @@ import com.mtm2.jtraxx.domain.track.TrackCourseSegment;
 import com.mtm2.jtraxx.domain.track.TrackGroundBox;
 import com.mtm2.jtraxx.domain.track.TrackModel;
 import com.mtm2.jtraxx.domain.track.TrackSound;
+import com.mtm2.jtraxx.domain.track.TrackPalette;
 import com.mtm2.jtraxx.domain.track.TrackTexture;
 import com.mtm2.jtraxx.domain.track.TrackTruck;
 import com.mtm2.jtraxx.domain.track.TrackDocument.TrackType;
-import com.mtm2.jtraxx.domain.track.TrackModelPolygon;
-import com.mtm2.jtraxx.domain.track.TexturePaletteRemapper;
-import com.mtm2.jtraxx.io.bin.TrackModelBinDecoder;
+import com.mtm2.jtraxx.io.tex.FolderAssets;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
  * Reader for Traxx working `.txx` files.
  */
 public final class TxxTrackReader {
+
+    /**
+     * JTraxx3 0.7 and older wrote the track name where Traxx keeps the comment, and the comment where it keeps the
+     * name. Set this property to true to open one of their files with the two put back in place.
+     */
+    public static final String SWAPPED_STRINGS_PROPERTY = "jtraxx.txx.swappedStrings";
 
     private static final int MISCFLAG_FOGMAP = 0x00000001;
     private static final int MISCFLAG_SUNPOS = 0x00000002;
@@ -41,20 +44,6 @@ public final class TxxTrackReader {
     private static final int BOXFLAG_CONT = 0x00000001;
     private static final int BOXFLAG_IMPACT = 0x00000002;
     private static final int LEGACY_PALETTE_SIZE = 256 * 3;
-    /** MTM2 system palette entries 246–255 after {@code CTrackPODPalette::Load} (RGB bytes). */
-    private static final byte[][] MTM2_SYSTEM_PAL_RGB = {
-            {(byte) 224, (byte) 224, (byte) 224},
-            {(byte) 160, (byte) 160, (byte) 164},
-            {(byte) 128, (byte) 128, (byte) 128},
-            {(byte) 255, 0, 0},
-            {0, (byte) 255, 0},
-            {(byte) 255, (byte) 255, 0},
-            {0, 0, (byte) 255},
-            {(byte) 255, 0, (byte) 255},
-            {0, (byte) 255, (byte) 255},
-            {(byte) 255, (byte) 255, (byte) 255},
-    };
-    private final TrackModelBinDecoder modelDecoder = new TrackModelBinDecoder();
     private final LoadProgressListener progressListener;
     private final Path configuredArtFolder;
     private final Path configuredModelsFolder;
@@ -96,25 +85,19 @@ public final class TxxTrackReader {
 
         TrackDocument document = new TrackDocument();
         document.setSourceName(sourceName);
-        document.setTrackOrigin(TrackDocument.TrackOrigin.MTM2);
-        // CTrackPOD::LoadBinary reads four strings (comment, prefix, track_name, locale). Some TXX sources store the
-        // visible title in the first slot and notes in the third; by default we map first → track name and third →
-        // comment. Set -Djtraxx.txx.strictStrings=true for exact C++ field names (first → comment, third → track name).
-        String firstString = reader.readLengthPrefixedCString();
+        document.setComment(reader.readLengthPrefixedCString());
         document.setPrefix(reader.readLengthPrefixedCString());
-        String thirdString = reader.readLengthPrefixedCString();
+        document.setTrackName(reader.readLengthPrefixedCString());
         document.setLocaleName(reader.readLengthPrefixedCString());
-        boolean strictStrings = Boolean.parseBoolean(System.getProperty("jtraxx.txx.strictStrings", "false"));
-        if (strictStrings) {
-            document.setComment(firstString);
-            document.setTrackName(thirdString);
-        } else {
-            document.setTrackName(firstString);
-            document.setComment(thirdString);
+        if (Boolean.getBoolean(SWAPPED_STRINGS_PROPERTY)) {
+            String comment = document.getTrackName();
+            document.setTrackName(document.getComment());
+            document.setComment(comment);
         }
         document.setTrackType(TrackType.fromLegacyValue(reader.readInt32()));
         document.setWaterLevel(reader.readInt32());
         document.setVersionFlags(reader.readInt32());
+        document.setMtm2(document.isMtm2());
         document.setAmbientSound(reader.readInt32());
         int weatherMask = reader.readInt32();
         document.setWeatherMask(weatherMask == 0 ? 0xFFFF : weatherMask);
@@ -127,14 +110,15 @@ public final class TxxTrackReader {
 
         document.getPalette().setName(reader.readLengthPrefixedCString());
         byte[] actRgb = reader.readBytes(LEGACY_PALETTE_SIZE);
-        applyMtm2SystemPaletteSlots(actRgb);
+        TrackPalette.applySystemColours(actRgb);
         document.getPalette().setActData(actRgb);
 
         int textureCount = reader.readInt32();
         for (int i = 0; i < textureCount; i++) {
             progress("Reading texture entry " + (i + 1) + "/" + Math.max(1, textureCount), scaleProgress(i, textureCount, 12, 20));
             TrackTexture texture = new TrackTexture();
-            texture.setName(reader.readLengthPrefixedCString());
+            String textureName = reader.readLengthPrefixedCString();
+            texture.setName(textureName.isEmpty() ? "ERROR" : textureName);
             texture.setWidth(64);
             texture.setHeight(64);
             if (version > 1) {
@@ -245,8 +229,7 @@ public final class TxxTrackReader {
             segment.setEnd(readIntTriplet(reader));
             segment.setSpeedLimit(reader.readInt32());
             segment.setTrackWidth(reader.readInt32());
-            reader.readInt32();
-            reader.readInt32();
+            segment.setSpare(new int[] {reader.readInt32(), reader.readInt32()});
             course.getSegments().add(segment);
         }
     }
@@ -254,6 +237,7 @@ public final class TxxTrackReader {
     private void readTerrain(LegacyBinaryReader reader, TrackDocument document) throws IOException {
         int flags = reader.readUInt16();
         byte[] raw = new byte[256 * 256];
+        Arrays.fill(raw, (byte) 100);
         byte[] clr = new byte[256 * 256 * 2];
         byte[] lte = new byte[256 * 256 * 7];
 
@@ -282,8 +266,8 @@ public final class TxxTrackReader {
             }
         }
 
-        document.getTerrain().setRawData((flags & TERRAIN_FLAG_RAW) != 0 ? raw : null);
-        document.getTerrain().setClrData((flags & TERRAIN_FLAG_CLR) != 0 ? clr : null);
+        document.getTerrain().setRawData(raw);
+        document.getTerrain().setClrData(clr);
         document.getTerrain().setLteData((flags & TERRAIN_FLAG_LTE) != 0 ? lte : null);
         TrackTerrain.applyBlobInference(
                 document.getTerrain(), document.getTerrain().getClrData(), document.getTerrain().getLteData());
@@ -329,8 +313,8 @@ public final class TxxTrackReader {
         box.setHeightAboveGround(reader.readInt32());
 
         int sounds = reader.readInt32();
-        box.setSoundContinuous((sounds & BOXFLAG_CONT) != 0 ? trimNulls(reader.readBytes(12)) : "NULL.WAV");
-        box.setSoundImpact((sounds & BOXFLAG_IMPACT) != 0 ? trimNulls(reader.readBytes(12)) : "NULL.WAV");
+        box.setSoundContinuous((sounds & BOXFLAG_CONT) != 0 ? reader.readFixedAscii(12) : "NULL.WAV");
+        box.setSoundImpact((sounds & BOXFLAG_IMPACT) != 0 ? reader.readFixedAscii(12) : "NULL.WAV");
         box.setzFraction(reader.readInt16());
         reader.readInt16();
         box.setModelName(reader.readLengthPrefixedCString());
@@ -361,8 +345,8 @@ public final class TxxTrackReader {
             return;
         }
         byte[] raw = reader.readBytes(length);
-        String name = trimNulls(raw);
-        if (name.isBlank()) {
+        String name = cString(raw);
+        if (name.isEmpty()) {
             return;
         }
 
@@ -407,14 +391,12 @@ public final class TxxTrackReader {
         return new float[] { reader.readFloat32(), reader.readFloat32(), reader.readFloat32() };
     }
 
-    private String trimNulls(byte[] bytes) {
+    private String cString(byte[] bytes) {
         int end = 0;
         while (end < bytes.length && bytes[end] != 0) {
             end++;
         }
-        return new String(bytes, 0, end, java.nio.charset.StandardCharsets.ISO_8859_1)
-                .trim()
-                .toUpperCase(Locale.ROOT);
+        return new String(bytes, 0, end, java.nio.charset.StandardCharsets.ISO_8859_1);
     }
 
     private int readInt16(byte[] bytes, int offset) {
@@ -426,162 +408,11 @@ public final class TxxTrackReader {
             return List.of("ART\\ and MODELS\\ folders are unavailable because the TXX file has no parent folder.");
         }
 
-        Path artFolder = configuredArtFolder != null ? configuredArtFolder : root.resolve("ART");
-        Path modelsFolder = configuredModelsFolder != null ? configuredModelsFolder : root.resolve("MODELS");
-        Set<String> missing = new LinkedHashSet<>();
-
-        int textureTotal = Math.max(1, document.getTextures().size());
-        for (int i = 0; i < document.getTextures().size(); i++) {
-            TrackTexture texture = document.getTextures().get(i);
-            progress("Loading texture " + texture.getName(), scaleProgress(i, textureTotal, 86, 90));
-            hydrateTexture(document, texture, artFolder, "ART", missing);
-        }
-
-        int modelTotal = Math.max(1, document.getModels().size() + (document.getBackdrop() != null ? 1 : 0));
-        for (int i = 0; i < document.getModels().size(); i++) {
-            TrackModel model = document.getModels().get(i);
-            progress("Loading model " + model.getName(), scaleProgress(i, modelTotal, 90, 94));
-            hydrateModel(document, model, modelsFolder, artFolder, missing);
-        }
-
-        if (document.getBackdrop() != null) {
-            progress("Loading backdrop model " + document.getBackdrop().getName(), 94);
-            hydrateModel(document, document.getBackdrop(), modelsFolder, artFolder, missing);
-        }
-
-        return new ArrayList<>(missing);
-    }
-
-    private void hydrateTexture(
-            TrackDocument document,
-            TrackTexture texture,
-            Path folder,
-            String folderName,
-            Set<String> missing) {
-        if (texture.getName() == null || texture.getName().isBlank()) {
-            return;
-        }
-        byte[] existing = texture.getData();
-        if (existing != null
-                && existing.length > 0
-                && texture.getWidth() >= 1
-                && texture.getHeight() >= 1) {
-            return;
-        }
-        Path file = folder.resolve(stripRedundantFolderPrefix(texture.getName(), folderName)).normalize();
-        if (!Files.exists(file)) {
-            missing.add(folderName + "\\" + texture.getName());
-            return;
-        }
-        try {
-            byte[] data = Files.readAllBytes(file);
-            texture.setData(data);
-            if (data.length == 4096) {
-                texture.setWidth(64);
-                texture.setHeight(64);
-            } else if (data.length == 65536) {
-                texture.setWidth(256);
-                texture.setHeight(256);
-            }
-            TexturePaletteRemapper.remapTexturePixelsToTrackPalette(document, folder, texture);
-        } catch (IOException ex) {
-            missing.add(folderName + "\\" + texture.getName() + " (" + ex.getMessage() + ")");
-        }
-    }
-
-    private void hydrateModel(
-            TrackDocument document,
-            TrackModel model,
-            Path modelsFolder,
-            Path artFolder,
-            Set<String> missing) {
-        if (model.getName() == null || model.getName().isBlank()) {
-            return;
-        }
-        Path file = modelsFolder.resolve(stripRedundantFolderPrefix(model.getName(), "MODELS")).normalize();
-        if (!Files.exists(file)) {
-            missing.add("MODELS\\" + model.getName());
-            return;
-        }
-        try {
-            model.setData(Files.readAllBytes(file));
-            modelDecoder.decodeInto(model);
-            registerModelTextures(document, model, artFolder, missing);
-        } catch (IOException ex) {
-            missing.add("MODELS\\" + model.getName() + " (" + ex.getMessage() + ")");
-        }
-    }
-
-    private void registerModelTextures(
-            TrackDocument document,
-            TrackModel model,
-            Path artFolder,
-            Set<String> missing) {
-        for (TrackModelPolygon polygon : model.getPolygons()) {
-            if (polygon.textureName() != null && !polygon.textureName().isBlank()) {
-                hydrateModelTexture(document, polygon.textureName(), artFolder, missing);
-            }
-        }
-        for (String animatedTextureName : model.getAnimatedTextureNames()) {
-            if (animatedTextureName != null && !animatedTextureName.isBlank()) {
-                hydrateModelTexture(document, animatedTextureName, artFolder, missing);
-            }
-        }
-    }
-
-    private void hydrateModelTexture(
-            TrackDocument document,
-            String requestedName,
-            Path artFolder,
-            Set<String> missing) {
-        TrackTexture texture = findOrCreateTexture(document.getModelTextures(), requestedName, true);
-        hydrateTexture(document, texture, artFolder, "ART", missing);
-    }
-
-    private TrackTexture findOrCreateTexture(List<TrackTexture> textures, String textureName, boolean modelTexture) {
-        String normalized = normalizeResourceKey(textureName);
-        for (TrackTexture texture : textures) {
-            if (normalizeResourceKey(texture.getName()).equals(normalized)) {
-                return texture;
-            }
-        }
-        TrackTexture texture = new TrackTexture();
-        texture.setName(textureName);
-        texture.setModelTexture(modelTexture);
-        textures.add(texture);
-        return texture;
-    }
-
-    private String normalizeResourceKey(String value) {
-        return value == null ? "" : value.replace('/', '\\').trim().toUpperCase(Locale.ROOT);
-    }
-
-    private static void applyMtm2SystemPaletteSlots(byte[] rgb768) {
-        if (rgb768 == null || rgb768.length != LEGACY_PALETTE_SIZE) {
-            return;
-        }
-        for (int i = 0; i < MTM2_SYSTEM_PAL_RGB.length; i++) {
-            int o = (246 + i) * 3;
-            System.arraycopy(MTM2_SYSTEM_PAL_RGB[i], 0, rgb768, o, 3);
-        }
-    }
-
-    /**
-     * Texture/model names in TXX sometimes include the ART\\ or MODELS\\ prefix even though resolution
-     * already starts inside that folder; strip one or more redundant prefixes.
-     */
-    private static String stripRedundantFolderPrefix(String name, String folderName) {
-        if (name == null || name.isBlank()) {
-            return "";
-        }
-        String normalized = name.replace('/', '\\').trim();
-        String prefix = folderName.toUpperCase(Locale.ROOT) + "\\";
-        String upper = normalized.toUpperCase(Locale.ROOT);
-        while (upper.startsWith(prefix)) {
-            normalized = normalized.substring(prefix.length());
-            upper = normalized.toUpperCase(Locale.ROOT);
-        }
-        return normalized;
+        return FolderAssets.load(
+                document,
+                configuredArtFolder != null ? configuredArtFolder : root.resolve("ART"),
+                configuredModelsFolder != null ? configuredModelsFolder : root.resolve("MODELS"),
+                progressListener);
     }
 
     private void progress(String message, int percent) {
